@@ -35,41 +35,43 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    container: archlinux:base-devel
+    timeout-minutes: 45
     steps:
-      - name: Install build and runtime dependencies
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build frontend assets
         run: |
-          pacman -Syu --noconfirm --needed \
-            git \
-            gtk3 \
-            libayatana-appindicator \
-            librsvg \
-            nodejs \
-            npm \
-            openssl \
-            pkgconf \
-            rust \
-            webkit2gtk-4.1 \
-            zstd
-
-      - name: Check out source
-        uses: actions/checkout@v4
+          npm ci --ignore-scripts --no-audit --no-fund
+          timeout 10m npm run build
 
       - name: Prepare Arch package source
         run: |
           version=0.1.0.r$GITHUB_RUN_NUMBER
           sed -i "s/^pkgver=.*/pkgver=$version/" desktop/PKGBUILD
-          useradd --create-home builder
-          chown -R builder:builder "$GITHUB_WORKSPACE"
 
       - name: Build Arch package
-        run: runuser -u builder -- makepkg --force --syncdeps --noconfirm --clean --log --dir "$GITHUB_WORKSPACE/desktop"
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env BUILD_UID="$(id -u)" \
+            --env BUILD_GID="$(id -g)" \
+            archlinux:base-devel \
+            bash -euc '
+              pacman -Syu --noconfirm --needed gtk3 libayatana-appindicator librsvg openssl pkgconf rust webkit2gtk-4.1 zstd
+              groupadd --gid "$BUILD_GID" builder
+              useradd --uid "$BUILD_UID" --gid builder --create-home builder
+              runuser -u builder -- makepkg --force --noconfirm --clean --log --dir /workspace/desktop
+            '
 
       - name: Verify package
         run: |
           package=$(find desktop -maxdepth 1 -type f -name 'opdshelf-*.pkg.tar.zst' -print -quit)
           test -n "$package"
-          pacman -Qip "$package"
+          docker run --rm --volume "$GITHUB_WORKSPACE:/workspace:ro" archlinux:base-devel pacman -Qip "/workspace/$package"
 
       - name: Remove previous Arch package artifact
         if: github.event_name != 'pull_request'

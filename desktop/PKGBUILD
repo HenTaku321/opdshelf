@@ -11,8 +11,6 @@ sha256sums=()
 
 build() {
   cd "$startdir/.."
-  npm ci --ignore-scripts --no-audit --no-fund
-  npm run build
   cargo build --locked --release --manifest-path desktop/Cargo.toml
 }
 
