@@ -56,15 +56,14 @@ jobs:
         run: |
           docker run --rm \
             --volume "$GITHUB_WORKSPACE:/workspace" \
-            --workdir /workspace \
-            --env BUILD_UID="$(id -u)" \
-            --env BUILD_GID="$(id -g)" \
             archlinux:base-devel \
             bash -euc '
               pacman -Syu --noconfirm --needed gtk3 libayatana-appindicator librsvg openssl pkgconf rust webkit2gtk-4.1 zstd
-              groupadd --gid "$BUILD_GID" builder
-              useradd --uid "$BUILD_UID" --gid builder --create-home builder
-              runuser -u builder -- makepkg --force --noconfirm --clean --log --dir /workspace/desktop
+              cp -a /workspace /tmp/opdshelf
+              useradd --create-home builder
+              chown -R builder:builder /tmp/opdshelf
+              runuser -u builder -- makepkg --force --noconfirm --clean --log --dir /tmp/opdshelf/desktop
+              cp /tmp/opdshelf/desktop/opdshelf-*.pkg.tar.zst /workspace/desktop/
             '
 
       - name: Verify package
