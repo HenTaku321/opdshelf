@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Prepare bundled assets
@@ -31,6 +31,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
           app=$(find "$RUNNER_TEMP/OPDShelf/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' -print -quit)
           test -n "$app"
+          # Check the built device app before replacing the previous IPA.
+          minimum=$(plutil -extract MinimumOSVersion raw "$app/Info.plist")
+          echo "MinimumOSVersion: $minimum"
+          test "$minimum" = "16.4"
+          xcrun lipo "$app/OPDShelf" -verify_arch arm64
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$app" "$RUNNER_TEMP/Payload/"
           cd "$RUNNER_TEMP"

@@ -6,7 +6,7 @@ This is a small native iOS app shell around the existing OPDShelf web interface.
 
 Run `npm ci --ignore-scripts && npm run build:vendor` at the repository root first. CI prepares the same bundled EPUB reader.
 
-Open `OPDShelf.xcodeproj`, choose the `OPDShelf` scheme, and run on an iOS 17 or newer simulator/device. On first launch, enter the base address of an OPDShelf server. The app keeps the selected address and the server's web login session in the persistent WebKit data store. Use HTTPS for servers outside the local network.
+Open `OPDShelf.xcodeproj`, choose the `OPDShelf` scheme, and run on an iOS 16.4 or newer simulator/device supported by your Xcode version. On first launch, enter the base address of an OPDShelf server. The app keeps the selected address and the server's web login session in the persistent WebKit data store. Use HTTPS for servers outside the local network.
 
 ## Offline shelf
 
@@ -16,20 +16,4 @@ The server must be reachable for web features. Upload/import is provided by the 
 
 ## Build with GitHub Actions
 
-The `iOS build` workflow runs on GitHub's macOS runner:
-
-- `opdshelf-ios-simulator` contains an unsigned simulator build (`opdshelf-ios-simulator.zip`).
-- `opdshelf-ios-ipa` contains a signed, App Store Connect distribution IPA (`OPDShelf.ipa`). This job runs on pushes and manual runs, but is skipped for pull requests.
-
-To enable the IPA job, add these repository or environment Actions secrets under **Settings > Secrets and variables > Actions**:
-
-| Secret | Value |
-| --- | --- |
-| `IOS_DISTRIBUTION_CERTIFICATE_P12_BASE64` | Base64-encoded Apple Distribution `.p12` certificate, including its private key |
-| `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD` | Password for that `.p12` |
-| `IOS_APP_STORE_PROFILE_BASE64` | Base64-encoded App Store provisioning profile for `io.github.danielpereod.opdshelf.ios` |
-| `IOS_TEAM_ID` | Apple Developer Team ID |
-
-The certificate and profile must belong to the same team. The profile must match the app bundle ID and include the distribution certificate. The workflow installs them only on the ephemeral runner, archives the Release app, exports the IPA, and uploads it as an Actions artifact for 14 days. Start it from **Actions > iOS build > Run workflow**, or push a change to `main`/`beta` under `ios/`.
-
-If signing secrets are absent or mismatched, the IPA job reports the missing/invalid signing setup; the simulator job is independent and still produces its artifact. The IPA is for App Store Connect/TestFlight distribution and is not an ad hoc install package.
+The `iOS unsigned IPA` workflow builds a Release app for arm64 devices with a minimum deployment target of iOS 16.4. It checks the built app's minimum OS version and architecture before publishing `OPDShelf-unsigned.ipa` in the `opdshelf-ios-unsigned` artifact. Sign the IPA before installing it on a device.
