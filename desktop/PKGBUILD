@@ -10,8 +10,7 @@ source=()
 sha256sums=()
 
 build() {
-  cd "$startdir/.."
-  cargo build --locked --release --manifest-path desktop/Cargo.toml
+  :
 }
 
 package() {

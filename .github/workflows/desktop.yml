@@ -62,6 +62,7 @@ jobs:
               cp -a /workspace /tmp/opdshelf
               useradd --create-home builder
               chown -R builder:builder /tmp/opdshelf
+              runuser -u builder -- cargo build --locked --release --manifest-path /tmp/opdshelf/desktop/Cargo.toml
               runuser -u builder -- makepkg --force --noconfirm --clean --log --dir /tmp/opdshelf/desktop
               cp /tmp/opdshelf/desktop/opdshelf-*.pkg.tar.zst /workspace/desktop/
             '
