@@ -6,22 +6,18 @@ arch=('x86_64')
 url='https://github.com/HenTaku321/opdshelf'
 license=('MIT')
 depends=('gtk3' 'libayatana-appindicator' 'librsvg' 'webkit2gtk-4.1')
-source=("opdshelf-$pkgver.tar.zst")
-sha256sums=('SKIP')
+source=()
+sha256sums=()
 
 build() {
-  cd "$srcdir"
-  root=$(find . -mindepth 1 -maxdepth 1 -type d -name 'opdshelf-*' -print -quit)
-  cd "$root"
+  cd "$startdir/.."
   npm ci --ignore-scripts --no-audit --no-fund
   npm run build
   cargo build --locked --release --manifest-path desktop/Cargo.toml
 }
 
 package() {
-  cd "$srcdir"
-  root=$(find . -mindepth 1 -maxdepth 1 -type d -name 'opdshelf-*' -print -quit)
-  cd "$root"
+  cd "$startdir/.."
   install -Dm755 desktop/target/release/opdshelf-desktop "$pkgdir/usr/bin/opdshelf"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

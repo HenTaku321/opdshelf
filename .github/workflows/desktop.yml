@@ -59,7 +59,6 @@ jobs:
         run: |
           version=0.1.0.r$GITHUB_RUN_NUMBER
           sed -i "s/^pkgver=.*/pkgver=$version/" desktop/PKGBUILD
-          git archive --format=tar --prefix=opdshelf-$version/ HEAD | zstd -T0 -o desktop/opdshelf-$version.tar.zst
           useradd --create-home builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
 
