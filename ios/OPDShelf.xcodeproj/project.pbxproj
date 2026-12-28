@@ -1,0 +1,36 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		B10000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../../static/vendor/epubjs/epub.min.js"; sourceTree = "<group>"; };
+		C10000000000000000000003 = {isa = PBXBuildFile; fileRef = B10000000000000000000003; };
+		B10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "../../static/vendor/epubjs/jszip.min.js"; sourceTree = "<group>"; };
+		C10000000000000000000002 = {isa = PBXBuildFile; fileRef = B10000000000000000000002; };
+		B10000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = text.html; path = "Offline.html"; sourceTree = "<group>"; };
+		C10000000000000000000001 = {isa = PBXBuildFile; fileRef = B10000000000000000000001; };
+		B10000000000000000000000 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Offline.swift"; sourceTree = "<group>"; };
+		C10000000000000000000000 = {isa = PBXBuildFile; fileRef = B10000000000000000000000; };
+		A10000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		A10000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000003 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OPDShelf.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000004 = {isa = PBXBuildFile; fileRef = A10000000000000000000001; };
+		A10000000000000000000005 = {isa = PBXGroup; children = (B10000000000000000000000, B10000000000000000000001, B10000000000000000000002, B10000000000000000000003, A10000000000000000000001, A10000000000000000000002,); path = OPDShelf; sourceTree = "<group>"; };
+		A10000000000000000000006 = {isa = PBXGroup; children = (A10000000000000000000005, A10000000000000000000007, A10000000000000000000008,); sourceTree = "<group>"; };
+		A10000000000000000000007 = {isa = PBXGroup; children = (); name = Products; sourceTree = "<group>"; };
+		A10000000000000000000008 = {isa = PBXGroup; children = (); name = Frameworks; sourceTree = "<group>"; };
+		A10000000000000000000009 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000000, A10000000000000000000004,); runOnlyForDeploymentPostprocessing = 0; };
+		A1000000000000000000000A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A1000000000000000000000B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (C10000000000000000000003, C10000000000000000000002, C10000000000000000000001, ); runOnlyForDeploymentPostprocessing = 0; };
+		A1000000000000000000000C = {isa = PBXNativeTarget; buildConfigurationList = A1000000000000000000000D; buildPhases = (A10000000000000000000009, A1000000000000000000000A, A1000000000000000000000B,); buildRules = (); dependencies = (); name = OPDShelf; productName = OPDShelf; productReference = A10000000000000000000003; productType = "com.apple.product-type.application"; };
+		A1000000000000000000000E = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 1600; TargetAttributes = {A1000000000000000000000C = {CreatedOnToolsVersion = 16.0; }; }; }; buildConfigurationList = A1000000000000000000000F; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base,); mainGroup = A10000000000000000000006; productRefGroup = A10000000000000000000007; projectDirPath = ""; projectRoot = ""; targets = (A1000000000000000000000C,); };
+		A10000000000000000000010 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = OPDShelf/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = io.github.danielpereod.opdshelf.ios; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		A10000000000000000000011 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = OPDShelf/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; MARKETING_VERSION = 0.1.0; PRODUCT_BUNDLE_IDENTIFIER = io.github.danielpereod.opdshelf.ios; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+		A10000000000000000000012 = {isa = XCBuildConfiguration; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Debug; };
+		A10000000000000000000013 = {isa = XCBuildConfiguration; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Release; };
+		A1000000000000000000000D = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000010, A10000000000000000000011,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		A1000000000000000000000F = {isa = XCConfigurationList; buildConfigurations = (A10000000000000000000012, A10000000000000000000013,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+	};
+	rootObject = A1000000000000000000000E;
+}
