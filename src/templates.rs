@@ -40,6 +40,7 @@ pub fn asset_version() -> &'static str {
             "app/common.js",
             "app/menu.js",
             "reader/sync.js",
+            "reader/pdf.js",
             "reader/xpointer.js",
         ] {
             if let Some(data) = Static::get(file) {

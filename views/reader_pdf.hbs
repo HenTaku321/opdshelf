@@ -2,6 +2,16 @@
   <button type="button" id="tocBtn" class="icon-btn notes-btn" title="{{t "Bookmarks"}}" aria-label="{{t "Bookmarks"}}" aria-pressed="false"><i class="fas fa-list-ul"></i><span id="bookmarkCount" class="notes-count" hidden></span></button>
   <button type="button" id="searchBtn" class="icon-btn" aria-pressed="false" aria-controls="searchPanel"><i class="fas fa-magnifying-glass"></i></button>
   <button type="button" id="bookmarkBtn" class="icon-btn" aria-pressed="false"><i class="far fa-bookmark"></i></button>
+  <label class="icon-btn pdf-layout" title="{{t "Page layout"}}">
+    <i class="fas fa-book-open" aria-hidden="true"></i>
+    <span id="layoutName" aria-hidden="true"></span>
+    <i class="fas fa-chevron-down" aria-hidden="true"></i>
+    <select id="pdfLayout" aria-label="{{t "Page layout"}}">
+      <option value="book">{{t "Book view"}}</option>
+      <option value="single">{{t "Single page"}}</option>
+      <option value="scroll">{{t "Continuous scroll"}}</option>
+    </select>
+  </label>
   <button type="button" id="zoomOut" class="icon-btn" title="{{t "Zoom out"}}" aria-label="{{t "Zoom out"}}"><i class="fas fa-magnifying-glass-minus"></i></button>
   <button type="button" id="fit" class="icon-btn" title="{{t "Fit the whole page"}}" aria-label="{{t "Fit the whole page"}}"
     aria-pressed="false"><i class="fas fa-expand"></i></button>
@@ -16,8 +26,12 @@
 
 <main class="stage">
   <h1 class="visually-hidden">{{book.title}}</h1>
-  <div id="pages" class="scroll-stage pdf-pages" tabindex="0" role="region" aria-label="{{book.title}}">
-    <div id="status" class="loading"><span><i class="fas fa-spinner fa-spin"></i> {{t "Loading…"}}</span></div>
+  <div class="pdf-view">
+    <button type="button" id="prev" class="page-turn prev" title="{{t "Previous page"}}" aria-label="{{t "Previous page"}}" hidden><i class="fas fa-chevron-left"></i></button>
+    <div id="pages" class="scroll-stage pdf-pages" tabindex="0" role="region" aria-label="{{book.title}}">
+      <div id="status" class="loading"><span><i class="fas fa-spinner fa-spin"></i> {{t "Loading…"}}</span></div>
+    </div>
+    <button type="button" id="next" class="page-turn next" title="{{t "Next page"}}" aria-label="{{t "Next page"}}" hidden><i class="fas fa-chevron-right"></i></button>
   </div>
   <aside class="notes-panel search-panel" id="searchPanel" aria-label="{{t "Search in the book"}}" hidden>
     <header>
@@ -34,12 +48,16 @@
 </main>
 
 <footer class="reader-foot">
-  <span id="pageInfo"></span>
-  <div class="track"><b id="progressBar"></b></div>
+  <span id="pageInfo" aria-live="polite"></span>
+  <div class="track pdf-track">
+    <b id="progressBar"></b>
+    <input type="range" id="pageSlider" aria-label="{{t "Page"}}" min="1" value="1" disabled>
+  </div>
 </footer>
 
 <script src="/static/app/notes.js?v={{v}}"></script>
 <script src="/static/reader/tools.js?v={{v}}"></script>
+<script src="/static/reader/pdf.js?v={{v}}"></script>
 <div id="pdfData" hidden data-url="/download/{{urlPath book.path}}?inline=1" data-key="{{book.path}}" data-document="{{document}}"></div>
 <script type="module">
   import * as pdfjsLib from '/static/vendor/pdfjs/pdf.min.mjs';
@@ -49,15 +67,9 @@
   const legacyKey = 'opdshelf:pdf:' + key;
   const sync = ReaderSync.create(documentId);
   const container = document.getElementById('pages');
-  const pageInfo = document.getElementById('pageInfo');
 
   let pdf;
-  let scale = 1;
-  let observer;
-  const rendered = new Map();
-  // Search in the book and bookmarks (static/reader/tools.js), set up below
   let tools = null;
-  let shownPage = 0;
 
   try {
     pdf = await pdfjsLib.getDocument({ url, isEvalSupported: false }).promise;
@@ -65,107 +77,6 @@
     const reason = err && err.name === 'InvalidPDFException' ? t('the file is damaged or is not in this format') : err.message;
     document.getElementById('status').textContent = t('Cannot open this PDF: {reason}', { reason });
     throw err;
-  }
-
-  const first = await pdf.getPage(1);
-  const base = first.getViewport({ scale: 1 });
-  // Fit to the width, or the whole page in view (remembered)
-  const fitWidth = () => Math.min(2, Math.max(0.5, (container.clientWidth - 32) / base.width));
-  const fitPage = () => Math.max(0.3, Math.min(fitWidth(), (container.clientHeight - 32) / base.height));
-  let wholePage = storeGet('opdshelf:pdf-fit') === 'page';
-  scale = wholePage ? fitPage() : fitWidth();
-  const fitButton = document.getElementById('fit');
-  const paintFit = () => {
-    fitButton.setAttribute('aria-pressed', wholePage);
-    fitButton.title = wholePage ? t('Fit the width') : t('Fit the whole page');
-    fitButton.setAttribute('aria-label', fitButton.title);
-    fitButton.querySelector('i').className = wholePage ? 'fas fa-arrows-left-right' : 'fas fa-expand';
-  };
-  paintFit();
-
-  async function renderPage(wrapper) {
-    const number = Number(wrapper.dataset.page);
-    if (rendered.get(number) === scale) return;
-    rendered.set(number, scale);
-    const page = await pdf.getPage(number);
-    const viewport = page.getViewport({ scale });
-    const ratio = window.devicePixelRatio || 1;
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.floor(viewport.width * ratio);
-    canvas.height = Math.floor(viewport.height * ratio);
-    canvas.style.width = '100%';
-    canvas.style.height = '100%';
-    await page.render({
-      canvasContext: canvas.getContext('2d'),
-      viewport,
-      transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null,
-    }).promise;
-    wrapper.replaceChildren(canvas);
-    paintHit(wrapper);
-  }
-
-  function build(keepPage) {
-    if (observer) observer.disconnect();
-    rendered.clear();
-    container.replaceChildren();
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const wrapper = document.createElement('div');
-      wrapper.dataset.page = i;
-      wrapper.className = 'pdf-page';
-      wrapper.style.width = base.width * scale + 'px';
-      wrapper.style.height = base.height * scale + 'px';
-      container.append(wrapper);
-    }
-    observer = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => { if (entry.isIntersecting) renderPage(entry.target); });
-    }, { root: container, rootMargin: '150% 0px' });
-    container.querySelectorAll('[data-page]').forEach((el) => observer.observe(el));
-    goTo(keepPage);
-  }
-
-  function currentPage() {
-    // At the end the last page is the one being read, even when the pages before it
-    // are shorter than the screen (a landscape PDF on a phone)
-    if (container.scrollTop + container.clientHeight >= container.scrollHeight - 2) return pdf.numPages;
-    const middle = container.scrollTop + container.clientHeight / 3;
-    const pages = container.querySelectorAll('[data-page]');
-    for (const el of pages) {
-      if (el.offsetTop + el.offsetHeight > middle) return Number(el.dataset.page);
-    }
-    return pdf.numPages;
-  }
-
-  function goTo(number) {
-    const el = container.querySelector(`[data-page="${number}"]`);
-    if (el) container.scrollTop = el.offsetTop - 16;
-  }
-
-  // Saved once the page changes, as KOReader does: the page number from 1
-  let savedPage = null;
-  container.addEventListener('scroll', () => {
-    const page = currentPage();
-    showPage(page);
-    if (tools && page !== shownPage) { shownPage = page; tools.update(); }
-    if (savedPage !== null && page !== savedPage) {
-      savedPage = page;
-      sync.save({ progress: String(page), percentage: page / pdf.numPages });
-    }
-  }, { passive: true });
-
-  fitButton.onclick = () => {
-    const p = currentPage();
-    wholePage = !wholePage;
-    storeSet('opdshelf:pdf-fit', wholePage ? 'page' : 'width');
-    scale = wholePage ? fitPage() : fitWidth();
-    paintFit();
-    build(p);
-  };
-  document.getElementById('zoomIn').onclick = () => { const p = currentPage(); scale = Math.min(4, scale * 1.2); build(p); };
-  document.getElementById('zoomOut').onclick = () => { const p = currentPage(); scale = Math.max(0.3, scale / 1.2); build(p); };
-
-  function showPage(page) {
-    pageInfo.textContent = t('Page {page} of {total}', { page, total: pdf.numPages });
-    document.getElementById('progressBar').style.width = Math.round((page / pdf.numPages) * 100) + '%';
   }
 
   // ------------------------------------------------------------ search and bookmarks
@@ -192,7 +103,7 @@
   let hit = null;
   const measure = document.createElement('canvas').getContext('2d');
   // The boxes of the match on its page: part of each text item it covers
-  async function hitBoxes(h) {
+  async function hitBoxes(h, scale) {
     const page = await pdf.getPage(h.page);
     const viewport = page.getViewport({ scale });
     const { at, items } = await pageText(h.page);
@@ -220,18 +131,38 @@
     });
     return boxes;
   }
+  let focusHit = false;
   async function paintHit(wrapper) {
+    const match = hit;
+    if (!match || Number(wrapper.dataset.page) !== match.page || !wrapper.dataset.scale) return;
+    const boxes = await hitBoxes(match, Number(wrapper.dataset.scale));
+    if (hit !== match || !wrapper.isConnected) return;
     wrapper.querySelectorAll('.pdf-hit').forEach((b) => b.remove());
-    if (!hit || Number(wrapper.dataset.page) !== hit.page) return;
-    const boxes = await hitBoxes(hit);
     boxes.forEach((b) => {
       const mark = document.createElement('span');
       mark.className = 'pdf-hit';
       Object.entries(b).forEach(([k, v]) => { mark.style[k] = v + 'px'; });
       wrapper.append(mark);
     });
-    return boxes;
+    if (focusHit && boxes.length) {
+      focusHit = false;
+      reveal(wrapper.querySelector('.pdf-hit'));
+    }
   }
+  function clearHit() {
+    hit = null;
+    focusHit = false;
+    container.querySelectorAll('.pdf-hit').forEach((b) => b.remove());
+  }
+  const first = await pdf.getPage(1);
+  const { record, from } = await sync.load();
+  const startPage = Math.min(pdf.numPages, Math.max(1, Math.round(
+    record ? Number(record.progress) || record.percentage * pdf.numPages : Number(storeGet(legacyKey) || 1),
+  ) || 1));
+  const { currentPage, goTo, reveal } = PdfReader.mount({
+    pdf, base: first.getViewport({ scale: 1 }), startPage, sync, paintHit,
+    changed: () => tools?.update(),
+  });
   const toc = document.getElementById('toc');
   function showList(open) {
     toc.hidden = !open;
@@ -250,26 +181,15 @@
       return find(text).map((m) => ({ ...m, page: number, group: t('Page {n}', { n: number }) }));
     },
     async showHit(h) {
-      const old = hit;
+      clearHit();
       hit = h;
-      if (old && old.page !== h.page) {
-        const before = container.querySelector(`[data-page="${old.page}"]`);
-        if (before) paintHit(before);
-      }
-      const wrapper = container.querySelector(`[data-page="${h.page}"]`);
-      if (!wrapper) return;
-      const boxes = await paintHit(wrapper) || [];
-      // The match in the middle of the screen, not just its page
-      const top = boxes.length ? boxes[0].top : 0;
-      container.scrollTop = Math.max(0, wrapper.offsetTop + top - container.clientHeight / 3);
+      focusHit = true;
+      goTo(h.page);
+      // A page that is still loading paints the match when its canvas is ready.
+      const wrapper = container.querySelector('[data-page="' + h.page + '"]');
+      if (wrapper) await paintHit(wrapper);
     },
-    clearHit() {
-      const old = hit;
-      hit = null;
-      if (!old) return;
-      const wrapper = container.querySelector(`[data-page="${old.page}"]`);
-      if (wrapper) paintHit(wrapper);
-    },
+    clearHit,
     async here() {
       const page = currentPage();
       let text = '';
@@ -282,18 +202,9 @@
     closeList: () => showList(false),
   });
 
-  const { record, from } = await sync.load();
-  const startPage = Math.min(pdf.numPages, Math.max(1, Math.round(
-    record ? Number(record.progress) || record.percentage * pdf.numPages : Number(storeGet(legacyKey) || 1),
-  ) || 1));
-  build(startPage);
-  showPage(currentPage());
-  tools.update();
-  savedPage = startPage;
   if (from) ReaderSync.toast(t('Continuing from {device} (page {page})', { device: from, page: startPage }));
   sync.follow((remote) => ReaderSync.remoteToast(remote, () => {
     const page = Math.min(pdf.numPages, Math.max(1, Math.round(Number(remote.progress) || remote.percentage * pdf.numPages) || 1));
-    savedPage = page;
-    goTo(page);
+    goTo(page, false);
   }));
 </script>

@@ -1896,14 +1896,135 @@ dialog::backdrop {
   overflow: auto;
 }
 
+.pdf-layout {
+  position: relative;
+  display: flex;
+  width: auto;
+  gap: 7px;
+  padding: 0 9px;
+  font-size: var(--fs-sm);
+  color: var(--fg);
+}
+
+.pdf-layout .fa-chevron-down {
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.pdf-layout select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pdf-layout:has(:focus-visible),
+.pdf-track:has(:focus-visible) {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+
+.pdf-track {
+  position: relative;
+  overflow: visible;
+}
+
+.pdf-track input {
+  position: absolute;
+  inset: -14px 0;
+  height: 32px;
+  width: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pdf-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.pdf-view .page-turn {
+  position: static;
+  flex: none;
+  width: clamp(32px, 5vw, 64px);
+}
+
+.pdf-view .page-turn:disabled {
+  opacity: 0;
+  cursor: default;
+}
+
 .pdf-pages {
-  padding: var(--sp-4) 0;
+  flex: 1;
+  min-width: 0;
+  overflow-anchor: none;
+}
+
+.pdf-pages:focus-visible {
+  outline: 1px solid var(--line-strong);
+  outline-offset: -1px;
+}
+
+.pdf-pages.continuous {
+  padding-top: 16px;
+  scrollbar-gutter: stable both-edges;
+}
+
+.pdf-slot {
+  display: grid;
+  place-items: center;
+  margin: 0 auto 16px;
+}
+
+.pdf-pages.swipe {
+  touch-action: pan-y pinch-zoom;
+}
+
+/* Auto margins centre a spread, but still let a zoomed page pan to every edge. */
+.pdf-pages:not(.continuous) {
+  display: flex;
+}
+
+.pdf-spread {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin: auto;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.14);
 }
 
 .pdf-page {
-  margin: 0 auto var(--sp-4);
+  position: relative;
+  flex: none;
   background: #fff;
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+}
+
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A shadow along the binding, not a gap between the sheets. */
+.pdf-spread .pdf-page:not(:only-child)::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(8%, 36px);
+  background: linear-gradient(to left, rgb(0 0 0 / 0.24), rgb(0 0 0 / 0.06) 22%, transparent);
+  pointer-events: none;
+}
+
+.pdf-spread .pdf-page + .pdf-page::after {
+  left: 0;
+  right: auto;
+  transform: scaleX(-1);
 }
 
 /* PDF pages are pictures of white paper: the gray and dark page colours tint
@@ -3850,10 +3971,6 @@ a.top-book:hover {
 }
 
 /* A match of the search on a PDF page */
-.pdf-page {
-  position: relative;
-}
-
 .pdf-hit {
   position: absolute;
   z-index: 1;
@@ -3863,8 +3980,8 @@ a.top-book:hover {
   pointer-events: none;
 }
 
-.stage:has(.notes-panel:not([hidden])) .pdf-pages {
-  margin-right: 360px;
+.stage:has(.notes-panel:not([hidden])) .pdf-view {
+  right: 360px;
 }
 
 /* The list, in the reader and in the book's panel */
@@ -4410,8 +4527,17 @@ g.hl-note-mark line {
     right: auto;
   }
 
-  .stage:has(.notes-panel:not([hidden])) .pdf-pages {
-    margin-right: 0;
+  .stage:has(.notes-panel:not([hidden])) .pdf-view {
+    right: 0;
+  }
+
+  .pdf-layout {
+    padding: 0 6px;
+    gap: 4px;
+  }
+
+  #layoutName {
+    display: none;
   }
 
   .sel-bar {

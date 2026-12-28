@@ -802,6 +802,17 @@ fn kosync_authorized(state: &AppState, headers: &HeaderMap) -> bool {
 /// KOReader can identify books by the MD5 of their file name instead of their
 /// content. Those ids are turned into the content one so every client agrees.
 async fn resolve_document(state: &AppState, document: &str) -> String {
+    if let Some(db) = &state.index {
+        return db
+            .run(|c| {
+                Ok(c.query_row(
+                    "SELECT doc FROM files WHERE filename_md5=? AND present AND doc IS NOT NULL LIMIT 1",
+                    [document],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap_or_else(|_| document.to_owned());
+    }
     use md5::{Digest, Md5};
     let snapshot = state.library.snapshot().await;
     let book = snapshot.books.iter().find(|b| {

@@ -1,0 +1,11 @@
+[package]
+name="opdshelf-desktop"
+version="0.1.0"
+edition="2021"
+[dependencies]
+tauri="2"
+opdshelf={path=".."}
+axum="0.8"
+tokio={version="1",features=["full"]}
+[build-dependencies]
+tauri-build="2"

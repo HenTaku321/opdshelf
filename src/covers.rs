@@ -101,6 +101,55 @@ pub fn thumbnail(store: &Store, book: &Book, file: &Path) -> Option<(Vec<u8>, St
 
 pub fn resize(data: &[u8]) -> Result<Vec<u8>, String> {
     let image = image::load_from_memory(data).map_err(|e| e.to_string())?;
+    encode_thumb(image)
+}
+
+/// Keep the low-memory catalog from decoding large scans or serving the full
+/// original as a fallback. A missing thumbnail does not affect the book itself.
+pub(crate) fn catalog_thumbnail(store: &Store, book: &Book, file: &Path) -> Option<(Vec<u8>, String)> {
+    let source = book.meta.cover.as_ref()?;
+    let bytes = cached(&thumb_path(store, book), || catalog_render(store, file, source))?;
+    Some((bytes, "image/jpeg".into()))
+}
+
+pub(crate) fn catalog_render(store: &Store, file: &Path, source: &CoverSource) -> Option<Vec<u8>> {
+    const MAX_INPUT: u64 = 6 * 1024 * 1024;
+    let data = match source {
+        CoverSource::ZipEntry { name, .. } => {
+            let mut zip = metadata::open_zip(file).ok()?;
+            if zip.by_name(name).ok()?.size() > MAX_INPUT {
+                return None;
+            }
+            metadata::read_entry(&mut zip, name, MAX_INPUT).ok()?
+        }
+        CoverSource::Custom { file, .. } => {
+            let path = store.covers_dir().join(file);
+            if path.metadata().ok()?.len() > MAX_INPUT {
+                return None;
+            }
+            std::fs::read(path).ok()?
+        }
+        _ => metadata::read_cover(file, source)?,
+    };
+    if data.len() as u64 > MAX_INPUT {
+        return None;
+    }
+    decode_catalog_thumb(&data)
+}
+
+fn decode_catalog_thumb(data: &[u8]) -> Option<Vec<u8>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(12 * 1024 * 1024);
+    reader.limits(limits);
+    encode_thumb(reader.decode().ok()?).ok()
+}
+
+fn encode_thumb(image: image::DynamicImage) -> Result<Vec<u8>, String> {
     let thumb = image.thumbnail(THUMB_WIDTH, THUMB_HEIGHT).to_rgb8();
     let mut out = Vec::new();
     thumb
@@ -179,5 +228,23 @@ mod tests {
         let decoded = image::load_from_memory(&thumb).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (THUMB_WIDTH, THUMB_HEIGHT));
         assert!(resize(b"junk").is_err());
+    }
+
+    #[test]
+    fn bounded_catalog_decoder_rejects_oversized_images() {
+        let image = image::RgbImage::from_pixel(2200, 2200, image::Rgb([20, 40, 60]));
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(image)
+            .write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 75))
+            .unwrap();
+        assert!(jpeg.len() < 6 * 1024 * 1024);
+        assert!(decode_catalog_thumb(&jpeg).is_none());
+
+        let image = image::RgbImage::from_pixel(4097, 1, image::Rgb([20, 40, 60]));
+        let mut jpeg = Vec::new();
+        image::DynamicImage::ImageRgb8(image)
+            .write_with_encoder(JpegEncoder::new_with_quality(&mut jpeg, 75))
+            .unwrap();
+        assert!(decode_catalog_thumb(&jpeg).is_none());
     }
 }

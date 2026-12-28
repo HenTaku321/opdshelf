@@ -25,7 +25,12 @@ async fn main() {
     };
     tracing::info!("OPDShelf listening on http://{addr}");
 
-    let app = router(config).layer(TraceLayer::new_for_http());
+    let app = if std::env::var("CATALOG_MODE").as_deref() == Ok("sqlite") {
+        opdshelf::catalog::router(config).expect("open catalog")
+    } else {
+        router(config)
+    }
+    .layer(TraceLayer::new_for_http());
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown())
         .await

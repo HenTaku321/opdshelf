@@ -18,6 +18,7 @@ pub enum Lang {
     #[default]
     En,
     Es,
+    Zh,
 }
 
 impl Lang {
@@ -26,6 +27,7 @@ impl Lang {
         match primary.as_str() {
             "en" => Some(Self::En),
             "es" => Some(Self::Es),
+            "zh" => Some(Self::Zh),
             _ => None,
         }
     }
@@ -59,6 +61,7 @@ impl Lang {
         match self {
             Self::En => "en",
             Self::Es => "es",
+            Self::Zh => "zh",
         }
     }
 
@@ -66,6 +69,7 @@ impl Lang {
     pub fn text(self, english: &str) -> String {
         match self {
             Self::En => english.to_string(),
+            Self::Zh => chinese().get(english).copied().unwrap_or(english).into(),
             Self::Es => spanish()
                 .get(english)
                 .map_or_else(|| english.to_string(), |s| s.to_string()),
@@ -75,6 +79,9 @@ impl Lang {
     /// A message built at run time, such as "Uploaded 3 book(s)", translated
     /// by matching it against the texts that have `{placeholders}`.
     pub fn message(self, message: &str) -> String {
+        if self == Self::Zh {
+            return self.text(message);
+        }
         if self == Self::En {
             return message.to_string();
         }
@@ -97,10 +104,20 @@ impl Lang {
         match self {
             Self::En => json!({}),
             Self::Es => json!(spanish()),
+            Self::Zh => json!(chinese()),
         }
     }
 }
 
+fn chinese() -> &'static HashMap<&'static str, &'static str> {
+    static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        include_str!("zh.tsv")
+            .lines()
+            .filter_map(|l| l.split_once('\t'))
+            .collect()
+    })
+}
 fn spanish() -> &'static HashMap<&'static str, &'static str> {
     static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     TABLE.get_or_init(|| SPANISH.iter().copied().collect())
@@ -214,6 +231,10 @@ pub const SPANISH: &[(&str, &str)] = &[
     ("Reading progress", "Lectura"),
     ("Fit the whole page", "Ver la página entera"),
     ("Fit the width", "Ajustar al ancho"),
+    ("Page layout", "Disposición de las páginas"),
+    ("Book view", "Libro abierto"),
+    ("Single page", "Página individual"),
+    ("Continuous scroll", "Desplazamiento continuo"),
     ("Page {page} of {total}", "Página {page} de {total}"),
     ("Folder…", "Carpeta…"),
     ("Clear search", "Borrar búsqueda"),

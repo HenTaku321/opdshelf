@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN" class="dark" data-mode="@MODE@" data-login="@LOGIN@">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="csrf" content="@CSRF@" />
+    <title>OPDShelf · 书库</title>
+    <link rel="icon" href="/static/icon.png" />
+    <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css" />
+    <link rel="stylesheet" href="/static/styles/app.css" />
+    <link rel="stylesheet" href="/static/styles/catalog.css?v=authors-text-1" />
+    <script defer src="/static/app/catalog.js?v=authors-text-2"></script>
+    <script defer src="/static/app/github.js"></script>
+  </head>
+  <body>
+    <div id="shelf" class="app">
+      <aside class="side">
+        <div class="brand">
+          <img src="/static/icon.png" alt="" />OPDShelf<button
+            id="closeNav"
+            class="mobile icon-btn"
+            aria-label="收起导航"
+          >
+            <i class="fas fa-xmark"></i>
+          </button>
+        </div>
+        <nav class="nav" id="nav" aria-label="书库"></nav>
+        <div class="foot">
+          <small id="sync"></small
+          ><button class="nav-item" id="manage">
+            <i class="fas fa-sliders"></i>书库管理
+          </button>
+        </div>
+      </aside>
+      <main>
+        <header class="line">
+          <button id="menu" class="mobile icon-btn" aria-label="打开导航">
+            <i class="fas fa-bars"></i>
+          </button>
+          <div class="query">
+            <select id="scope" aria-label="搜索范围" class="input">
+              <option value="catalog">书目</option>
+              <option value="text">全库正文</option>
+            </select>
+            <input
+              type="search"
+              id="q"
+              placeholder="搜索书名、作者、ISBN 或文件名"
+              aria-label="搜索书库"
+            />
+          </div>
+          <button
+            class="icon-btn"
+            id="filter"
+            title="高级筛选"
+            aria-label="高级筛选"
+          >
+            <i class="fas fa-filter"></i>
+          </button>
+          <button
+            class="icon-btn"
+            id="view"
+            title="切换布局"
+            aria-label="切换布局"
+          >
+            <i class="fas fa-list"></i>
+          </button>
+          <button
+            class="btn btn-primary"
+            id="add"
+            title="导入书籍"
+            aria-label="导入书籍"
+            aria-haspopup="dialog"
+          >
+            <i class="fas fa-plus"></i><span>导入</span></button
+          ><input type="file" hidden multiple id="files" />
+        </header>
+        <div class="line bar">
+          <h1 id="heading">全部书籍</h1>
+          <small id="count"></small><span class="spacer"></span
+          ><button class="btn" id="select">选择</button>
+          <select class="input" id="sort" aria-label="排序">
+            <option value="date-desc">最新加入</option>
+            <option value="date-asc">最早加入</option>
+            <option value="title">书名升序</option>
+            <option value="name-desc">书名降序</option>
+          </select>
+        </div>
+        <div id="bulk" class="line" hidden>
+          <button class="btn" id="checkPage">全选本页</button
+          ><button class="btn" id="batch">批量编辑</button
+          ><button class="btn" id="fill" title="联网查找所选书籍缺少的作者、出版社、简介等，不覆盖现有资料">联网补齐缺失的书目信息</button
+          ><small id="selected"></small>
+        </div>
+        <section id="results" class="books grid">
+          <div class="list" id="list"></div>
+          <p id="empty" hidden>没找到书籍</p>
+        </section>
+        <footer class="line" id="pager" hidden>
+          <button id="prev" class="icon-btn" aria-label="上一页">
+            <i class="fas fa-chevron-left"></i></button
+          ><small id="pages"></small
+          ><button id="next" class="icon-btn" aria-label="下一页">
+            <i class="fas fa-chevron-right"></i>
+          </button>
+        </footer>
+      </main>
+    </div>
+    <dialog id="dialog">
+      <div class="line">
+        <h2 id="caption"></h2>
+        <button class="icon-btn" id="close" aria-label="关闭">
+          <i class="fas fa-xmark"></i>
+        </button>
+      </div>
+      <div id="body"></div>
+      <p id="error" role="alert"></p>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+    <form id="logout" action="/user/logout" method="post" hidden>
+      <input type="hidden" name="csrf" value="@CSRF@" />
+    </form>
+  </body>
+</html>

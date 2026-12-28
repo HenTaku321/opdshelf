@@ -28,3 +28,5 @@ pub mod web;
 
 pub use config::Config;
 pub use web::router;
+
+pub mod catalog;

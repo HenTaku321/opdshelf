@@ -239,6 +239,7 @@ struct CacheEntry {
 #[derive(Clone)]
 pub struct Library {
     root: PathBuf,
+    bounded: bool,
     allowed_extensions: Arc<HashSet<String>>,
     cache: Arc<Mutex<HashMap<String, CacheEntry>>>,
     store: Store,
@@ -269,6 +270,7 @@ impl Library {
     pub fn new(root: PathBuf, allowed_extensions: HashSet<String>, store: Store) -> Self {
         Self {
             root,
+            bounded: false,
             allowed_extensions: Arc::new(allowed_extensions),
             cache: Arc::default(),
             store,
@@ -373,6 +375,10 @@ impl Library {
             let _ = self.changes.send(());
         }
         snapshot
+    }
+
+    pub(crate) fn bound_cache(&mut self) {
+        self.bounded = true;
     }
 
     pub fn root(&self) -> &Path {
@@ -527,7 +533,11 @@ impl Library {
         };
         cached.unwrap_or_else(|| {
             let meta = metadata::read_metadata(path);
-            self.cache.lock().unwrap().insert(
+            let mut cache = self.cache.lock().unwrap();
+            if self.bounded && cache.len() >= 32 {
+                cache.clear();
+            }
+            cache.insert(
                 rel.to_string(),
                 CacheEntry {
                     size,

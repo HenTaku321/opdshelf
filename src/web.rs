@@ -28,6 +28,7 @@ use crate::{apps, covers, edit, opds, paths, reader, sync};
 
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) index: Option<crate::catalog::Db>,
     pub config: Arc<Config>,
     pub library: Library,
     pub auth: Auth,
@@ -42,8 +43,9 @@ pub struct AppState {
     pub bookmarks: crate::annotations::Annotations,
 }
 
-pub fn router(config: Config) -> Router {
-    let state = AppState {
+pub(crate) fn make_state(config: Config, indexed: bool) -> AppState {
+    AppState {
+        index: None,
         library: Library::new(
             config.books_dir.clone(),
             config.allowed_extensions.clone(),
@@ -55,12 +57,20 @@ pub fn router(config: Config) -> Router {
         lookup: Lookup::new(&config.openlibrary_url, &config.google_books_url),
         progress: Progress::open(&config.data_dir),
         marks: crate::marks::Marks::open(&config.data_dir),
-        documents: DocumentIds::open(&config.data_dir),
+        documents: if indexed {
+            DocumentIds::empty(&config.data_dir)
+        } else {
+            DocumentIds::open(&config.data_dir)
+        },
         presence: sync::Presence::default(),
         annotations: crate::annotations::Annotations::open(&config.data_dir),
         bookmarks: crate::annotations::Annotations::open_bookmarks(&config.data_dir),
         config: Arc::new(config),
-    };
+    }
+}
+
+pub fn router(config: Config) -> Router {
+    let state = make_state(config, false);
     let upload_limit = state.config.max_upload_bytes;
 
     // Read every book's metadata in the background so the first feed request is fast
@@ -286,7 +296,7 @@ async fn not_found_page(State(state): State<AppState>, request: Request, next: N
     page
 }
 
-async fn require_auth(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+pub(crate) async fn require_auth(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let path = request.uri().path();
     // KOReader's sync plugin logs in with its own headers, checked by each /kosync handler
     let public =
@@ -1678,7 +1688,7 @@ async fn cover(state: State<AppState>, headers: HeaderMap, path: Path<String>) -
     serve_cover(state, headers, path, false).await
 }
 
-async fn thumb(state: State<AppState>, headers: HeaderMap, path: Path<String>) -> Response {
+pub(crate) async fn thumb(state: State<AppState>, headers: HeaderMap, path: Path<String>) -> Response {
     serve_cover(state, headers, path, true).await
 }
 
@@ -1702,8 +1712,11 @@ async fn serve_cover(
         return StatusCode::NOT_FOUND.into_response();
     };
     let store = state.library.store().clone();
+    let indexed = state.index.is_some();
     let image = tokio::task::spawn_blocking(move || {
-        if thumbnail {
+        if thumbnail && indexed {
+            covers::catalog_thumbnail(&store, &book, &file)
+        } else if thumbnail {
             covers::thumbnail(&store, &book, &file)
         } else {
             covers::cover(&store, &book, &file)
@@ -1782,7 +1795,7 @@ pub fn is_isbn(identifier: &str) -> bool {
 // Login
 
 #[derive(Deserialize, Default)]
-struct LoginQuery {
+pub(crate) struct LoginQuery {
     error: Option<String>,
     username: Option<String>,
     next: Option<String>,
@@ -1805,7 +1818,11 @@ fn safe_next(next: Option<&str>) -> &str {
     }
 }
 
-async fn login_page(State(state): State<AppState>, headers: HeaderMap, Query(query): Query<LoginQuery>) -> Response {
+pub(crate) async fn login_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<LoginQuery>,
+) -> Response {
     let next = safe_next(query.next.as_deref());
     if state.auth.is_authorized(&headers) {
         return Redirect::to(next).into_response();
@@ -1820,13 +1837,13 @@ async fn login_page(State(state): State<AppState>, headers: HeaderMap, Query(que
 }
 
 #[derive(Deserialize)]
-struct LoginForm {
+pub(crate) struct LoginForm {
     username: String,
     password: String,
     next: Option<String>,
 }
 
-async fn login(State(state): State<AppState>, headers: HeaderMap, Form(form): Form<LoginForm>) -> Response {
+pub(crate) async fn login(State(state): State<AppState>, headers: HeaderMap, Form(form): Form<LoginForm>) -> Response {
     let next = safe_next(form.next.as_deref());
     if !state.auth.check_credentials(&form.username, &form.password) {
         // Slow down password guessing
@@ -1846,11 +1863,11 @@ async fn login(State(state): State<AppState>, headers: HeaderMap, Form(form): Fo
 }
 
 #[derive(Deserialize)]
-struct CsrfForm {
+pub(crate) struct CsrfForm {
     csrf: String,
 }
 
-async fn logout(State(state): State<AppState>, Form(form): Form<CsrfForm>) -> Response {
+pub(crate) async fn logout(State(state): State<AppState>, Form(form): Form<CsrfForm>) -> Response {
     if !state.auth.check_csrf(&form.csrf) {
         return (StatusCode::FORBIDDEN, "Invalid CSRF token").into_response();
     }
@@ -1883,7 +1900,7 @@ fn static_cache(path: &str, versioned: bool) -> &'static str {
     }
 }
 
-async fn static_file(
+pub(crate) async fn static_file(
     Path(path): Path<String>,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Response {

@@ -1,0 +1,111 @@
+Sign in	登录
+Username	用户名
+Password	密码
+Show password	显示密码
+Hide password	隐藏密码
+Caps Lock is on	大写锁定已开启
+Your library, your reading positions and your devices, in one place.	你的书库与阅读进度。
+Reading apps such as KOReader sign in with the same user and password.	KOReader 等阅读器使用相同的账号与密码。
+Back to the library	返回书库
+Bookmarks	书签
+Cancel	取消
+Close	关闭
+Contents	目录
+Contents and bookmarks	目录与书签
+Continue on another page	跨页继续
+Copy	复制
+Ctrl+Enter to save	按 Ctrl+Enter 保存
+Dark page	深色纸张
+Delete	删除
+Download	下载
+Fit the whole page	适应整页
+Page layout	阅读布局
+Book view	书本对页
+Single page	单页翻阅
+Continuous scroll	连续滚动
+Page	页码
+Gray page	灰色纸张
+Highlight the words	高亮所选文字
+Highlights and notes	划线和笔记
+Larger text	增大字号
+Last position	上次位置
+Light page	浅色纸张
+Loading…	加载中…
+Next page	下一页
+Note	笔记
+Page colour	纸张颜色
+Previous page	上一页
+Save	保存
+Search	搜索
+Search in the book	书内搜索
+Selected text	选中文字
+Set as last position	设为上次阅读位置
+Show all the text	展开全文
+Smaller text	减小字号
+Turn the page and tap the word where the highlight ends	翻页并选择划线结束的位置
+Zoom in	放大
+Zoom out	缩小
+1 match	找到 1 处
+A highlight cannot go on into another chapter	划线不能跨越章节
+Book	书籍
+Bookmark removed	已删除书签
+Bookmark this page	添加书签
+Cannot open this PDF: {reason}	无法打开 PDF，{reason}
+Cannot open this book: {reason}	无法打开书籍，{reason}
+Chapter {n}	第 {n} 章
+Continuing from {device} (page {page})	从 {device} 的第 {page} 页继续
+Continuing from {device} ({pct}%)	从 {device} 的 {pct}% 处继续
+Copied	已复制
+Delete highlight	删除划线
+Delete note	删除笔记
+Delete the bookmark	删除书签
+Edit note	编辑笔记
+Fit the width	适应宽度
+Font	字体
+Go there	跳转
+Highlight	划线
+Highlight deleted	划线已删除
+Justify text	两端对齐
+Last position set. Other devices will open the book here.	已设为上次阅读位置，其他设备将从这里打开。
+Line spacing	行距
+Loose	宽松
+Margins	页边距
+Narrow	窄
+New highlight	添加划线
+New note	添加笔记
+No bookmarks yet	暂无书签
+No matches	没有找到
+Normal	标准
+Not synced: this book has no id	本书没有标识符，无法同步
+Note deleted	笔记已删除
+Nothing in this book matches “{query}”.	本书没有找到“{query}”。
+Offline: the position is kept here and sent when the connection is back	离线中，阅读位置已保存到本机，联网后自动同步
+Opened at the point set on {device}	已打开 {device} 设置的位置
+Page bookmarked	已添加书签
+Page {n}	第 {n} 页
+Page {page} of {total}	第 {page} 页，共 {total} 页
+Position saved on the server	阅读位置已保存
+Remove the bookmark of this page	删除本页书签
+Sans	无衬线
+Saving the position…	正在保存阅读位置…
+Searching… {n} of {total}	搜索中… {n} / {total}
+Serif	衬线
+Synced and following other devices live	已连接，正在同步阅读进度
+Text settings	排版设置
+Text size	字号
+The first {n} matches	前 {n} 条结果
+This book has no table of contents.	本书没有目录。
+Tight	紧凑
+Type a word or a phrase and press Enter. Accents and capitals do not matter.	输入关键词并按回车搜索，不区分大小写和重音。
+Undo	撤销
+Use the bookmark button at the top to keep a page and come back to it later.	点击顶部书签按钮，可保存本页位置。
+Wide	宽
+Write a note… Type / for headings, lists and more	写笔记… 输入 / 添加标题或列表
+Write the note, or tick "Highlight the words"	请写笔记或勾选“高亮所选文字”
+Your last point, set on {device} ({when})	上次在 {device} 设置的位置（{when}）
+another device	另一台设备
+the file is damaged or is not in this format	文件损坏或格式不符
+{device} is at {pct}%	{device} 已读 {pct}%
+{device} set a point here	{device} 在这里设定了阅读位置
+{n} matches	找到 {n} 处
+⌘+Enter to save	按 ⌘+Enter 保存

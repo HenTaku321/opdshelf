@@ -85,6 +85,7 @@
 
 <script src="/static/vendor/epubjs/jszip.min.js"></script>
 <script src="/static/vendor/epubjs/epub.min.js"></script>
+<script src="/static/reader/epub.js?v={{v}}"></script>
 <script src="/static/reader/steady.js?v={{v}}"></script>
 <script src="/static/reader/xpointer.js?v={{v}}"></script>
 <script src="/static/reader/typography.js?v={{v}}"></script>
@@ -108,6 +109,7 @@
     const notes = Notes.store(documentId);
 
     const book = ePub(url, { openAs: 'epub' });
+    book.loaded.spine.then(() => ReaderEpub.contentTypes(book));
     // Two pages side by side from 600px, so wide margins keep the spread
     const rendition = book.renderTo('viewer', { width: '100%', height: '100%', spread: 'auto', minSpreadWidth: 600 });
     const steady = ReaderSteady.steady(rendition);
@@ -262,15 +264,21 @@
 
     const tocButtons = [];
     book.loaded.navigation.then((nav) => {
+      const resolve = ReaderEpub.navigation(book.packaging, book.spine);
       const add = (items, depth) => items.forEach((item) => {
+        const target = resolve(item.href);
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = item.label.trim();
         button.style.setProperty('--depth', depth);
-        button.dataset.href = item.href;
+        button.disabled = !target;
+        if (target) {
+          button.dataset.href = target.href;
+          button.dataset.section = target.index;
+        }
         button.onclick = () => {
           markMoved();
-          rendition.display(item.href);
+          rendition.display(target.href).catch(() => ReaderSync.toast(t('Cannot open this book: {reason}', { reason: button.textContent })));
           if (!wide.matches) showToc(false);
           readHere();
         };
@@ -281,14 +289,10 @@
       add(nav.toc, 0);
       if (!tocButtons.length) tocList.textContent = t('This book has no table of contents.');
     });
-    const baseHref = (href) => (href || '').split('#')[0].split('/').pop();
     // The name of the chapter a spine item belongs to: the first contents entry
     // of the closest spine item at or before it
     function spineIndexOf(href) {
-      const base = baseHref(href);
-      let found = -1;
-      book.spine.each((item) => { if (found < 0 && baseHref(item.href) === base) found = item.index; });
-      return found;
+      return href ? book.spine.get(href)?.index ?? -1 : -1;
     }
     function chapterOf(href) {
       const index = spineIndexOf(href);
@@ -296,29 +300,26 @@
       let best = null;
       let bestIndex = -1;
       tocButtons.forEach((b) => {
-        const i = spineIndexOf(b.dataset.href);
+        const i = Number(b.dataset.section);
         if (i >= 0 && i <= index && i > bestIndex) { best = b; bestIndex = i; }
       });
       return best ? best.textContent : '';
     }
     function markChapter(href) {
-      let current = null;
-      tocButtons.forEach((b) => {
-        const match = baseHref(b.dataset.href) === baseHref(href);
-        if (match && !current) current = b;
-        b.setAttribute('aria-current', 'false');
-      });
+      const section = String(spineIndexOf(href));
+      const current = tocButtons.find(b => b.dataset.section === section);
+      tocList.querySelector('[aria-current="true"]')?.removeAttribute('aria-current');
+      chapter.textContent = current ? current.textContent : chapterOf(href);
       if (current) {
         current.setAttribute('aria-current', 'true');
-        chapter.textContent = current.textContent;
       }
     }
 
     // Where the page shown is; null before epub.js shows the first one (it throws then)
     const whereNow = () => { try { return rendition.currentLocation(); } catch { return null; } };
     let locationsReady = false;
-    const located = book.ready.then(() => book.locations.generate(1600)).then(() => {
-      locationsReady = true;
+    const located = book.ready.then(() => ReaderEpub.locations(book)).then(ready => {
+      locationsReady = ready;
       const current = whereNow();
       if (current && current.start) showProgress(current.start.cfi);
     });
@@ -405,7 +406,7 @@
     }
     const sectionLoad = book.load.bind(book);
     let tools = null;
-    tools = ReaderTools.mount({
+    const adapter = {
       documentId,
       sections: () => book.spine.spineItems.length,
       async searchSection(i, find) {
@@ -467,7 +468,8 @@
       where: (b) => [b.chapter, Math.round((b.percentage || 0) * 100) + '%'].filter(Boolean).join(' · '),
       closeList: () => showToc(false),
       resize: () => { if (rendition.manager) rendition.resize(); },
-    });
+    };
+    tools = ReaderTools.mount(adapter);
     rendition.on('relocated', () => tools.update());
     document.getElementById('bookmarkTab').addEventListener('click', () => tools.update());
 
@@ -544,24 +546,41 @@
       return result;
     }
 
+    async function indexedHit() {
+      const args = new URLSearchParams(location.hash.slice(1));
+      if (!args.has('section') || !args.has('hit')) return null;
+      const index = Number(args.get('section'));
+      if (!Number.isSafeInteger(index) || index < 0 || index >= book.spine.length) return null;
+      const hits = await adapter.searchSection(index, text => {
+        const hit = ReaderEpub.match(text, args.get('hit'), args.get('before') || '', args.get('after') || '');
+        return hit ? [hit] : [];
+      });
+      return hits.length ? { cfi: hits[0].cfi, matched: true } : { cfi: index };
+    }
     async function open() {
       const { record, from, point } = await sync.load();
-      let start = null;
-      if (record) {
+      const hit = await indexedHit().catch(() => null);
+      let start = hit;
+      if (!hit && record) {
         start = await target(record).catch(() => null);
         if (!start && record.percentage) {
           await located;
-          start = { cfi: book.locations.cfiFromPercentage(record.percentage) };
+          if (locationsReady) start = { cfi: book.locations.cfiFromPercentage(record.percentage) };
         }
-      } else if (storeGet(legacyKey)) {
+      } else if (!hit && storeGet(legacyKey)) {
         start = { cfi: storeGet(legacyKey) };
       }
       await rendition.display(start ? start.cfi : undefined).catch(() => rendition.display());
       status.remove();
+      // Previewing a global result must not overwrite the saved position.
+      if (hit?.matched) {
+        hitCfi = hit.cfi;
+        rendition.annotations.highlight(hitCfi, {}, null, 'search-mark', { fill: '#ff9800', 'fill-opacity': 0.5 });
+      }
       // Highlights made on other devices, and one to open from the book's page (#note=<id>)
       notes.load().then(() => highlights.openFromHash());
       readPoint.set(point);
-      if (from) {
+      if (from && !hit) {
         const pct = Math.round((record.percentage || 0) * 100);
         ReaderSync.toast(record.manual
           ? t('Opened at the point set on {device}', { device: from })

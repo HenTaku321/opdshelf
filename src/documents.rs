@@ -31,6 +31,14 @@ pub struct DocumentIds {
 }
 
 impl DocumentIds {
+    /// The indexed router resolves document IDs directly in SQLite.
+    pub(crate) fn empty(dir: &Path) -> Self {
+        Self {
+            file: dir.join("document-ids.json"),
+            known: Arc::default(),
+            indexing: Arc::default(),
+        }
+    }
     pub fn open(dir: &Path) -> Self {
         let file = dir.join("document-ids.json");
         let known = std::fs::read(&file)
