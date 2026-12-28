@@ -1,0 +1,87 @@
+#!/bin/sh
+set -eu
+umask 077
+cd "$(dirname "$0")"
+base=$PWD
+store=${SHELF_DIR:-$base/.local/instance}
+compose() { docker compose --env-file "$store/.env" -f "$store/compose.yaml" "$@"; }
+download_desktop() {
+    repo=${SHELF_REPO:-HenTaku321/opdshelf}
+    desktop_file=${SHELF_DESKTOP_FILE:-$base/.local/opdshelf}
+    mkdir -p "$(dirname "$desktop_file")"
+    run_id=$(gh run list --repo "$repo" --workflow desktop.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+    if [ -z "$run_id" ] || [ "$run_id" = null ]; then
+        echo "找不到成功的 Linux 桌面构建: $repo" >&2
+        return 1
+    fi
+    tmp=$(mktemp -d "$base/.local/opdshelf-download.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT INT TERM
+    gh run download "$run_id" --repo "$repo" --name opdshelf-linux-x86_64 --dir "$tmp"
+    downloaded=$(find "$tmp" -type f -name opdshelf-desktop -print -quit)
+    if [ -z "$downloaded" ]; then
+        echo 'Actions artifact 中没有找到 opdshelf-desktop' >&2
+        return 1
+    fi
+    install -m 0755 "$downloaded" "$desktop_file.tmp"
+    mv -f "$desktop_file.tmp" "$desktop_file"
+    rm -rf "$tmp"
+    trap - EXIT INT TERM
+    printf '已下载最新桌面端: %s\n' "$desktop_file"
+}
+init() {
+    mkdir -p "$store/books" "$store/data"
+    if [ ! -e "$store/.env" ]; then
+        pass=$(openssl rand -hex 16)
+        token=$(openssl rand -hex 32)
+        (set -C; {
+            printf 'LIBRARY_UID=%s\nLIBRARY_GID=%s\nLIBRARY_PORT=18184\n' "$(id -u)" "$(id -g)"
+            printf 'ADMIN_PASSWORD=%s\nDESKTOP_TOKEN=%s\n' "$pass" "$token"
+            printf 'HASH_KIB_S=1024\nHASH_DAILY_MIB=2048\nCACHE_MIB=1024\nSCAN_INTERVAL=600\n'
+            printf '# WEBDAV_URL=https://example.org/dav/books/\n# WEBDAV_USER=\n# WEBDAV_PASSWORD=\n# PUBLISH_TO=webdav\n# GOOGLE_BOOKS_KEY=\n'
+        } >"$store/.env")
+    fi
+    if [ ! -e "$store/compose.yaml" ]; then cp compose.cn.yaml "$store/compose.yaml"; fi
+}
+case ${1:-help} in
+    init) init; echo "本地配置保存在 $store/.env";;
+    build) docker build -t opdshelf-cn:local .;;
+    up) init; docker image inspect opdshelf-cn:local >/dev/null 2>&1 || docker build -t opdshelf-cn:local .
+        compose up -d --wait
+        printf '书库 http://%s/admin\n登录名 admin，密码在 %s/.env 中的 ADMIN_PASSWORD\n' "$(compose port library 3000)" "$store";;
+    down) compose down;;
+    status) compose ps;;
+    converter) docker build -t opdshelf-cn:converter tools/converter;;
+    desktop-build) npm ci --no-audit --no-fund; npm run build; cargo build --locked --release --manifest-path desktop/Cargo.toml;;
+    desktop-download) download_desktop;;
+    desktop)
+        if [ -z "${LIBRARY_SERVER:-}" ]; then
+            init
+            LIBRARY_SERVER="http://127.0.0.1:$(sed -n 's/^LIBRARY_PORT=//p' "$store/.env")"
+            DESKTOP_TOKEN=$(sed -n 's/^DESKTOP_TOKEN=//p' "$store/.env")
+            export LIBRARY_SERVER DESKTOP_TOKEN
+        fi
+        export DESKTOP_DIR="${DESKTOP_DIR:-$base/.local/desktop}"
+        mkdir -p "$DESKTOP_DIR"
+        DESKTOP_DIR=$(cd "$DESKTOP_DIR" && pwd -P)
+        export XDG_CACHE_HOME="$DESKTOP_DIR/cache" XDG_CONFIG_HOME="$DESKTOP_DIR/config"
+        export XDG_DATA_HOME="$DESKTOP_DIR/share" XDG_STATE_HOME="$DESKTOP_DIR/state"
+        if [ -x "${SHELF_DESKTOP_FILE:-$base/.local/opdshelf}" ]; then exec "${SHELF_DESKTOP_FILE:-$base/.local/opdshelf}"; fi
+        if [ -x desktop/target/release/opdshelf-desktop ]; then exec desktop/target/release/opdshelf-desktop; fi
+        if [ -x desktop/target/debug/opdshelf-desktop ]; then exec desktop/target/debug/opdshelf-desktop; fi
+        if command -v gh >/dev/null 2>&1; then
+            download_desktop
+            exec "${SHELF_DESKTOP_FILE:-$base/.local/opdshelf}"
+        fi
+        echo '请先运行 ./shelf desktop-download 或 ./shelf desktop-build' >&2; exit 1;;
+    pack)
+        running=$(compose ps -q)
+        if [ -n "$running" ]; then echo '请先运行 ./shelf down，确保数据库和书籍没有写入。' >&2; exit 1; fi
+        mkdir -p .local/archives
+        archive="$base/.local/archives/opdshelf-$(date +%Y%m%d-%H%M%S)-$$.tar.gz"
+        stage=$(mktemp -d "$base/.local/pack.XXXXXX")
+        trap 'unlink "$stage/image.tar" 2>/dev/null || true; rmdir "$stage" 2>/dev/null || true' EXIT
+        docker image save -o "$stage/image.tar" opdshelf-cn:local
+        tar -czf "$archive" -C "$store" .env compose.yaml data books -C "$stage" image.tar
+        gzip -t "$archive"; printf '%s\n' "$archive";;
+    *) echo '用法 ./shelf init|build|up|down|status|converter|desktop-build|desktop-download|desktop|pack';;
+esac
