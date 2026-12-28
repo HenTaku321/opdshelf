@@ -16,17 +16,44 @@ download_desktop() {
     fi
     tmp=$(mktemp -d "$base/.local/opdshelf-download.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT INT TERM
-    gh run download "$run_id" --repo "$repo" --name opdshelf-linux-x86_64 --dir "$tmp"
-    downloaded=$(find "$tmp" -type f -name opdshelf-desktop -print -quit)
+    gh run download "$run_id" --repo "$repo" --name opdshelf-arch-x86_64 --dir "$tmp"
+    downloaded=$(find "$tmp" -type f -name 'opdshelf-*.pkg.tar.zst' -print -quit)
     if [ -z "$downloaded" ]; then
-        echo 'Actions artifact 中没有找到 opdshelf-desktop' >&2
+        echo 'Actions artifact 中没有找到 Arch 软件包' >&2
         return 1
     fi
-    install -m 0755 "$downloaded" "$desktop_file.tmp"
+    package_file=$base/.local/opdshelf.pkg.tar.zst
+    install -m 0644 "$downloaded" "$package_file.tmp"
+    mv -f "$package_file.tmp" "$package_file"
+    tar --zstd -xOf "$package_file" ./usr/bin/opdshelf > "$desktop_file.tmp"
+    chmod 0755 "$desktop_file.tmp"
     mv -f "$desktop_file.tmp" "$desktop_file"
     rm -rf "$tmp"
     trap - EXIT INT TERM
     printf '已下载最新桌面端: %s\n' "$desktop_file"
+}
+download_ios() {
+    repo=${SHELF_REPO:-HenTaku321/opdshelf}
+    ipa_file=$base/.local/OPDShelf-unsigned.ipa
+    mkdir -p "$base/.local"
+    run_id=$(gh run list --repo "$repo" --workflow ios.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+    if [ -z "$run_id" ] || [ "$run_id" = null ]; then
+        echo "找不到成功的 iOS 构建: $repo" >&2
+        return 1
+    fi
+    tmp=$(mktemp -d "$base/.local/opdshelf-ios-download.XXXXXX")
+    trap 'rm -rf "$tmp"' EXIT INT TERM
+    gh run download "$run_id" --repo "$repo" --name opdshelf-ios-unsigned --dir "$tmp"
+    downloaded=$(find "$tmp" -type f -name '*.ipa' -print -quit)
+    if [ -z "$downloaded" ]; then
+        echo 'Actions artifact 中没有找到未签名 IPA' >&2
+        return 1
+    fi
+    install -m 0644 "$downloaded" "$ipa_file.tmp"
+    mv -f "$ipa_file.tmp" "$ipa_file"
+    rm -rf "$tmp"
+    trap - EXIT INT TERM
+    printf '已下载最新未签名 IPA: %s\n' "$ipa_file"
 }
 init() {
     mkdir -p "$store/books" "$store/data"
@@ -53,6 +80,7 @@ case ${1:-help} in
     converter) docker build -t opdshelf-cn:converter tools/converter;;
     desktop-build) npm ci --no-audit --no-fund; npm run build; cargo build --locked --release --manifest-path desktop/Cargo.toml;;
     desktop-download) download_desktop;;
+    ios-download) download_ios;;
     desktop)
         if [ -z "${LIBRARY_SERVER:-}" ]; then
             init
@@ -83,5 +111,5 @@ case ${1:-help} in
         docker image save -o "$stage/image.tar" opdshelf-cn:local
         tar -czf "$archive" -C "$store" .env compose.yaml data books -C "$stage" image.tar
         gzip -t "$archive"; printf '%s\n' "$archive";;
-    *) echo '用法 ./shelf init|build|up|down|status|converter|desktop-build|desktop-download|desktop|pack';;
+    *) echo '用法 ./shelf init|build|up|down|status|converter|desktop-build|desktop-download|ios-download|desktop|pack';;
 esac

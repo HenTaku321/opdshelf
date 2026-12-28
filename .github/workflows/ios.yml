@@ -1,0 +1,52 @@
+name: iOS unsigned IPA
+
+on:
+  push:
+    branches: [main, beta, library-cn]
+    paths: ["ios/**", ".github/workflows/ios.yml", "package.json", "package-lock.json", "static/**"]
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml", "package.json", "package-lock.json", "static/**"]
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare bundled assets
+        run: npm ci --ignore-scripts --no-audit --no-fund && npm run build:vendor
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild \
+            -project ios/OPDShelf.xcodeproj \
+            -scheme OPDShelf \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath "$RUNNER_TEMP/OPDShelf" \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
+          app=$(find "$RUNNER_TEMP/OPDShelf/Build/Products/Release-iphoneos" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$app" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry OPDShelf-unsigned.ipa Payload
+      - name: Remove previous unsigned IPA artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo, { owner: context.repo.owner, repo: context.repo.repo, per_page: 100 });
+            for (const artifact of artifacts.filter(item => item.name === 'opdshelf-ios-unsigned')) {
+              await github.rest.actions.deleteArtifact({ owner: context.repo.owner, repo: context.repo.repo, artifact_id: artifact.id });
+            }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opdshelf-ios-unsigned
+          path: ${{ runner.temp }}/OPDShelf-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

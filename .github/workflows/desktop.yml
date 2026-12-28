@@ -1,4 +1,4 @@
-name: Linux desktop build
+name: Arch desktop package
 
 on:
   push:
@@ -35,60 +35,44 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    container: archlinux:base-devel
     steps:
+      - name: Install build and runtime dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git \
+            gtk3 \
+            libayatana-appindicator \
+            librsvg \
+            nodejs \
+            npm \
+            openssl \
+            pkgconf \
+            rust \
+            webkit2gtk-4.1 \
+            zstd
+
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Install Tauri Linux dependencies
+      - name: Prepare Arch package source
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            build-essential \
-            curl \
-            file \
-            libayatana-appindicator3-dev \
-            libgtk-3-dev \
-            libssl-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            librsvg2-dev \
-            pkg-config \
-            wget
+          version=0.1.0.r$GITHUB_RUN_NUMBER
+          sed -i "s/^pkgver=.*/pkgver=$version/" desktop/PKGBUILD
+          git archive --format=tar --prefix=opdshelf-$version/ HEAD | zstd -T0 -o desktop/opdshelf-$version.tar.zst
+          useradd --create-home builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+      - name: Build Arch package
+        run: runuser -u builder -- makepkg --force --syncdeps --noconfirm --clean --log --dir "$GITHUB_WORKSPACE/desktop"
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            desktop/target
-          key: ${{ runner.os }}-desktop-${{ hashFiles('desktop/Cargo.lock', 'desktop/Cargo.toml', 'Cargo.lock', 'Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-desktop-
-
-      - name: Build frontend assets
+      - name: Verify package
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build
+          package=$(find desktop -maxdepth 1 -type f -name 'opdshelf-*.pkg.tar.zst' -print -quit)
+          test -n "$package"
+          pacman -Qip "$package"
 
-      - name: Build Linux desktop binary
-        run: cargo build --locked --release --manifest-path desktop/Cargo.toml
-
-      - name: Verify binary
-        run: |
-          file desktop/target/release/opdshelf-desktop
-          test -x desktop/target/release/opdshelf-desktop
-
-      - name: Remove previous desktop artifact
+      - name: Remove previous Arch package artifact
         if: github.event_name != 'pull_request'
         uses: actions/github-script@v7
         with:
@@ -98,7 +82,7 @@ jobs:
               repo: context.repo.repo,
               per_page: 100,
             });
-            for (const artifact of artifacts.filter(item => item.name === 'opdshelf-linux-x86_64')) {
+            for (const artifact of artifacts.filter(item => item.name === 'opdshelf-arch-x86_64')) {
               await github.rest.actions.deleteArtifact({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -106,10 +90,10 @@ jobs:
               });
             }
 
-      - name: Upload Linux desktop binary
+      - name: Upload Arch package
         uses: actions/upload-artifact@v4
         with:
-          name: opdshelf-linux-x86_64
-          path: desktop/target/release/opdshelf-desktop
+          name: opdshelf-arch-x86_64
+          path: desktop/opdshelf-*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 7

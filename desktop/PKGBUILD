@@ -1,0 +1,23 @@
+pkgname=opdshelf
+pkgver=0.1.0.r0
+pkgrel=1
+pkgdesc='Self-hosted OPDS library desktop client'
+arch=('x86_64')
+url='https://github.com/HenTaku321/opdshelf'
+license=('MIT')
+depends=('gtk3' 'libayatana-appindicator' 'librsvg' 'webkit2gtk-4.1')
+source=("opdshelf-$pkgver.tar.zst")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir/opdshelf-$pkgver"
+  npm ci --ignore-scripts --no-audit --no-fund
+  npm run build
+  cargo build --locked --release --manifest-path desktop/Cargo.toml
+}
+
+package() {
+  cd "$srcdir/opdshelf-$pkgver"
+  install -Dm755 desktop/target/release/opdshelf-desktop "$pkgdir/usr/bin/opdshelf"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
