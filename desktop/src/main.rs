@@ -1,4 +1,12 @@
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
+
+fn allow_navigation(url: &Url, port: u16) -> bool {
+    // WebKitGTK also checks subframes. epub.js renders each chapter in a
+    // sandboxed srcdoc iframe and waits for its load event before displaying it.
+    url.as_str() == "about:srcdoc"
+        || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port() == Some(port))
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -28,7 +36,7 @@ fn main() {
                 "shelf",
                 WebviewUrl::External(format!("http://127.0.0.1:{port}/admin").parse()?),
             )
-            .on_navigation(move |url| url.host_str() == Some("127.0.0.1") && url.port() == Some(port))
+            .on_navigation(move |url| allow_navigation(url, port))
             .title("OPDShelf")
             .inner_size(1180., 800.)
             .min_inner_size(620., 480.)
@@ -37,4 +45,22 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("launch desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allow_reader_and_epub_frames_only_on_the_expected_origins() {
+        let allowed = |url: &str| allow_navigation(&Url::parse(url).unwrap(), 12345);
+        assert!(allowed("http://127.0.0.1:12345/read/book"));
+        assert!(allowed("about:srcdoc"));
+        assert!(!allowed("about:srcdoc-extra"));
+        assert!(!allowed("about:blank"));
+        assert!(!allowed("data:text/html,chapter"));
+        assert!(!allowed("http://127.0.0.1:12346/admin"));
+        assert!(!allowed("http://example.org:12345/"));
+        assert!(!allowed("https://127.0.0.1:12345/"));
+    }
 }
