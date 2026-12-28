@@ -6,7 +6,7 @@
     "build": "npm run build:css && npm run build:vendor",
     "build:css": "tailwindcss -i ./static/styles/index.css -o ./static/styles/app.css --minify",
     "watch:css": "tailwindcss -i ./static/styles/index.css -o ./static/styles/app.css --watch",
-    "build:vendor": "mkdir -p static/vendor/fontawesome static/vendor/epubjs static/vendor/pdfjs && cp -r node_modules/@fortawesome/fontawesome-free/css node_modules/@fortawesome/fontawesome-free/webfonts static/vendor/fontawesome/ && cp node_modules/epubjs/dist/epub.min.js node_modules/jszip/dist/jszip.min.js static/vendor/epubjs/ && cp node_modules/pdfjs-dist/build/pdf.min.mjs node_modules/pdfjs-dist/build/pdf.worker.min.mjs static/vendor/pdfjs/"
+    "build:vendor": "mkdir -p static/vendor/fontawesome static/vendor/epubjs static/vendor/pdfjs/legacy && cp -r node_modules/@fortawesome/fontawesome-free/css node_modules/@fortawesome/fontawesome-free/webfonts static/vendor/fontawesome/ && cp node_modules/epubjs/dist/epub.min.js node_modules/jszip/dist/jszip.min.js static/vendor/epubjs/ && cp node_modules/pdfjs-dist/build/pdf.min.mjs node_modules/pdfjs-dist/build/pdf.worker.min.mjs static/vendor/pdfjs/ && cp node_modules/pdfjs-dist/legacy/build/pdf.min.mjs node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs static/vendor/pdfjs/legacy/"
   },
   "devDependencies": {
     "@fortawesome/fontawesome-free": "6.7.2",

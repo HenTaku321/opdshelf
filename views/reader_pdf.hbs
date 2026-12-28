@@ -60,18 +60,22 @@
 <script src="/static/reader/pdf.js?v={{v}}"></script>
 <div id="pdfData" hidden data-url="/download/{{urlPath book.path}}?inline=1" data-key="{{book.path}}" data-document="{{document}}"></div>
 <script type="module">
-  import * as pdfjsLib from '/static/vendor/pdfjs/pdf.min.mjs';
-  pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.mjs';
-
   const { url, key, document: documentId } = document.getElementById('pdfData').dataset;
   const legacyKey = 'opdshelf:pdf:' + key;
   const sync = ReaderSync.create(documentId);
   const container = document.getElementById('pages');
 
-  let pdf;
+  let pdfjsLib, pdf;
   let tools = null;
 
   try {
+    // Older WebKit (including iOS 16.4) needs the polyfills in both modules.
+    const modern = typeof Promise.withResolvers === 'function' &&
+      typeof Promise.try === 'function' && typeof URL.parse === 'function' &&
+      typeof Uint8Array.prototype.toHex === 'function' && typeof Uint8Array.fromBase64 === 'function';
+    const base = modern ? '/static/vendor/pdfjs/' : '/static/vendor/pdfjs/legacy/';
+    pdfjsLib = await import(base + 'pdf.min.mjs');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs';
     pdf = await pdfjsLib.getDocument({ url, isEvalSupported: false }).promise;
   } catch (err) {
     const reason = err && err.name === 'InvalidPDFException' ? t('the file is damaged or is not in this format') : err.message;
