@@ -7,6 +7,12 @@ on:
   pull_request:
     paths: ["ios/**", ".github/workflows/ios.yml", "package.json", "package-lock.json", "static/**"]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner (leave on auto to switch pools on retry)
+        type: choice
+        options: [auto, macos-26-intel, macos-26, macos-15, macos-15-intel]
+        default: auto
 
 permissions:
   actions: write
@@ -14,8 +20,8 @@ permissions:
 
 jobs:
   ipa:
-    # Retry on a different hosted image when the default pool is out of capacity.
-    runs-on: ${{ github.run_attempt == '1' && 'macos-26' || 'macos-15' }}
+    # The build host can be Intel or Apple silicon; the device target is always arm64.
+    runs-on: ${{ inputs.runner && inputs.runner != 'auto' && inputs.runner || (github.run_attempt == '1' && 'macos-26-intel' || 'macos-15') }}
     steps:
       - uses: actions/checkout@v4
       - name: Prepare bundled assets
