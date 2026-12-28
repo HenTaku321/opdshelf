@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-save-preferences"
+description = "Save the shelf's local display preferences, not document or sync data."
+commands.allow = ["save_preferences"]

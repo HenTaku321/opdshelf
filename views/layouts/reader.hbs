@@ -6,26 +6,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{title}}</title>
   <link rel="icon" href="/static/icon.png" type="image/png">
+  <script src="/static/app/appearance.js?v={{v}}"></script>
   <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css" />
   <link rel="stylesheet" href="/static/styles/app.css?v={{v}}">
+  <link rel="stylesheet" href="/static/styles/reading-room.css?v={{v}}">
   <script src="/static/app/common.js?v={{v}}" data-i18n="{{i18n}}"></script>
+  <script src="/static/reader/chrome.js?v={{v}}"></script>
   <script>
-    function storeGet(key) {
-      try { return localStorage.getItem(key); } catch { return null; }
-    }
-
-    function storeSet(key, value) {
-      try { localStorage.setItem(key, value); } catch { }
-    }
-
-    (function () {
-      const savedTheme = storeGet("theme");
-      const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      if (savedTheme === 'dark' || (savedTheme !== 'light' && systemDark)) {
-        document.documentElement.classList.add('dark');
-      }
-    })();
-
     // Page colour of the reader: light, gray or dark
     function readerPaper() {
       const saved = storeGet('opdshelf:paper');
@@ -38,7 +25,7 @@
 
 <body>
   <div class="reader" id="reader">
-    <header class="reader-bar">
+    <header class="reader-bar" data-titlebar>
       <a href="/info/{{urlPath book.path}}" class="icon-btn" title="{{t "Back to the library"}}" aria-label="{{t "Back to the library"}}"><i class="fas fa-arrow-left"></i></a>
       <div class="title" title="{{book.title}}">{{book.title}}{{#if book.authors}} <span>· {{book.authors}}</span>{{/if}}</div>
       <div id="controls"></div>
@@ -48,6 +35,7 @@
         <button type="button" class="icon-btn" data-paper="gray" title="{{t "Gray page"}}" aria-label="{{t "Gray page"}}"><span class="swatch gray" aria-hidden="true"></span></button>
         <button type="button" class="icon-btn" data-paper="dark" title="{{t "Dark page"}}" aria-label="{{t "Dark page"}}"><span class="swatch dark" aria-hidden="true"></span></button>
       </div>
+      <button type="button" class="icon-btn" id="pinBars" aria-pressed="false" title="{{t "Pin the toolbars"}}" aria-label="{{t "Pin the toolbars"}}"><i class="fas fa-thumbtack"></i></button>
     </header>
 
     {{{body}}}
@@ -69,7 +57,7 @@
     }
     // On small phones only the current colour shows, and it cycles to the next one
     const paperOrder = ['light', 'gray', 'dark'];
-    const compactBar = window.matchMedia('(max-width: 520px)');
+    const compactBar = window.matchMedia('(max-width: 690px)');
     document.querySelectorAll('button[data-paper]').forEach((b) => b.addEventListener('click', () => {
       let paper = b.dataset.paper;
       if (compactBar.matches && b.getAttribute('aria-pressed') === 'true') {
@@ -80,6 +68,10 @@
       document.querySelector(`button[data-paper="${paper}"]`).focus();
     }));
     setPaper(readerPaper());
+    document.addEventListener('appearancechange', () => {
+      const next = readerPaper();
+      if (next !== document.getElementById('reader').dataset.paper) setPaper(next);
+    });
   </script>
 </body>
 

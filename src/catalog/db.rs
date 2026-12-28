@@ -339,6 +339,38 @@ pub fn page(c: &Connection, q: &Value) -> Result<Value> {
     }
     Ok(json!({"total":total,"page":page,"limit":limit,"items":items}))
 }
+
+/// Progress and target must belong to the same document. Rank across the
+/// whole catalog without fetching a remote file or joining unrelated editions.
+pub(super) fn continue_reading(c: &Connection) -> Result<Value> {
+    let items = rows(
+        c,
+        "WITH recent AS (
+            SELECT f.book, f.id, f.cover, f.format,
+                   r.data->>'$.current.timestamp' AS last_read,
+                   r.data->>'$.current.percentage' AS progress,
+                   row_number() OVER (
+                       PARTITION BY f.book ORDER BY r.data->>'$.current.timestamp' DESC, f.id
+                   ) AS rank
+            FROM books b JOIN files f ON f.book=b.id JOIN reading r ON r.doc=f.doc
+            WHERE b.status='reading' AND f.present=1
+              AND f.format IN ('EPUB','KEPUB','PDF','TXT','CBZ')
+              AND f.health NOT IN ('encrypted','truncated','invalid_epub','invalid_pdf','unavailable')
+              AND json_type(r.data,'$.current.timestamp')='integer' AND r.data->>'$.current.timestamp'>0
+              AND json_type(r.data,'$.current.percentage') IN ('integer','real')
+              AND r.data->>'$.current.percentage'>0 AND r.data->>'$.current.percentage'<0.99
+        )
+        SELECT json_object('id',b.id,'title',b.title,'authors',b.meta->'authors',
+               'cover_url',b.meta->>'cover_url','cover',coalesce(CASE WHEN r.cover THEN r.id END,
+                   (SELECT id FROM files WHERE book=b.id AND present=1 AND cover=1 ORDER BY id LIMIT 1)),
+               'file',r.id,'format',r.format,'progress',r.progress,'last_read',r.last_read)
+        FROM recent r JOIN books b ON r.book=b.id
+        WHERE r.rank=1 ORDER BY r.last_read DESC,r.id LIMIT 8",
+        [],
+    )?;
+    Ok(json!({"items":items}))
+}
+
 pub fn shelf(c: &Connection, v: &Value) -> Result<Value> {
     let name = string(v, "name")?.trim();
     ensure!(name.len() <= 256, "名称过长");
@@ -359,6 +391,46 @@ pub fn shelf(c: &Connection, v: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn continue_reading_uses_the_latest_readable_document_per_book() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(include_str!("schema.sql"))?;
+        for i in 0..15 {
+            let status = if i == 12 { "finished" } else { "reading" };
+            let book = i.to_string();
+            let meta = json!({"status":status,"title":book,"authors":["甲"],"progress":0.7});
+            db.execute("INSERT INTO books(id,meta) VALUES(?,?)", params![book, meta])?;
+            let target = if i == 14 { "9" } else { &book };
+            db.execute(
+                "INSERT INTO files(id,book,path,source,stamp,size,modified,format,doc,present,cover)
+                 VALUES(?1,?2,?1,'local','s',1,0,'EPUB',?1,?3,?4)",
+                params![book, target, i != 11, i == 9],
+            )?;
+            let percentage = match i {
+                10 => 0.,
+                13 => 0.99,
+                _ => 0.25,
+            };
+            db.execute(
+                "INSERT INTO reading VALUES(?,?)",
+                params![book, json!({"current":{"percentage":percentage,"timestamp":i}})],
+            )?;
+        }
+        let recent = continue_reading(&db)?;
+        let items = recent["items"].as_array().unwrap();
+        assert_eq!(items.len(), 8);
+        assert_eq!(items[0]["file"], "14");
+        assert_eq!(items[0]["id"], "9");
+        assert_eq!(items[0]["cover"], "9");
+        assert_eq!(items[0]["progress"], 0.25);
+        assert_eq!(items[0]["authors"], json!(["甲"]));
+        assert_eq!(items[1]["id"], "8");
+        assert_eq!(items[7]["id"], "2");
+        db.execute("UPDATE files SET health='encrypted'", [])?;
+        assert_eq!(continue_reading(&db)?["items"], json!([]));
+        Ok(())
+    }
+
     #[test]
     fn active_catalog_filters_by_author_and_body_language_and_preserves_sync() -> Result<()> {
         let dir = tempfile::tempdir()?;

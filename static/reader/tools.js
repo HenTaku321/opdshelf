@@ -187,6 +187,7 @@
     }
     document.getElementById('searchForm').addEventListener('submit', (e) => {
       e.preventDefault();
+      if (shelfComposing(e)) return;
       // Enter again goes on to the next match
       if (hits.length && input.value === input.dataset.searched) { pick((current + 1) % hits.length, true); return; }
       input.dataset.searched = input.value;
@@ -201,6 +202,7 @@
 
     // Ctrl or Cmd+F searches in the book instead of in the page around it
     function onKey(e) {
+      if (shelfComposing(e)) return false;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'f' || e.key === 'F')) {
         e.preventDefault();
         showSearch(true);

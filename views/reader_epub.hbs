@@ -103,7 +103,6 @@
     const progress = document.getElementById('progress');
     const progressBar = document.getElementById('progressBar');
     const chapter = document.getElementById('chapter');
-    const toc = document.getElementById('toc');
     const tocList = document.getElementById('tocList');
     const markBtn = document.getElementById('markBtn');
     const notes = Notes.store(documentId);
@@ -113,21 +112,20 @@
     // Two pages side by side from 600px, so wide margins keep the spread
     const rendition = book.renderTo('viewer', { width: '100%', height: '100%', spread: 'auto', minSpreadWidth: 600 });
     const steady = ReaderSteady.steady(rendition);
+    rendition.hooks.content.register(ReaderChrome.chapter);
 
     // The page colour goes in one style sheet of each page, rewritten when it
     // changes. (epub.js's themes add a sheet per colour and never take one out,
     // so after trying them all the last one added won whatever was chosen.)
-    const papers = {
-      light: { background: '#ffffff', color: '#111111', link: '#111111' },
-      gray: { background: '#e9e9e9', color: '#1e1e1e', link: '#1e1e1e' },
-      dark: { background: '#0b0b0b', color: '#d0d0d0', link: '#ececec' },
-    };
     let paper = readerPaper();
     const paperCss = () => {
-      const p = papers[paper] || papers.light;
+      const style = getComputedStyle(document.getElementById('reader'));
+      const page = style.getPropertyValue('--page');
+      const ink = style.getPropertyValue('--ink');
+      const link = style.getPropertyValue('--link');
       const css = [
-        `html, body { background: ${p.background} !important; color: ${p.color} !important; }`,
-        `a, a * { color: ${p.link} !important; }`,
+        `html, body { background: ${page} !important; color: ${ink} !important; }`,
+        `a, a * { color: ${link} !important; }`,
       ];
       if (paper === 'dark') {
         // A book's own colours are meant for white paper: on a dark page its
@@ -176,6 +174,10 @@
         doc.head.append(style);
       }
       style.textContent = typoCss;
+      // Only flowing text: fixed-layout books rely on their own viewport and scale.
+      if (rendition.manager?.layout?.name !== 'pre-paginated') {
+        style.textContent += 'html { font-size: 112.5%; -webkit-font-smoothing: auto; text-rendering: auto; }';
+      }
     };
     rendition.hooks.content.register(injectTypo);
     ReaderTypography.mount((s) => {
@@ -190,19 +192,10 @@
       requestAnimationFrame(() => { if (rendition.manager) rendition.resize(); });
     });
 
-    // The contents sit beside the page on wide screens and over it on phones
-    const wide = window.matchMedia('(min-width: 761px)');
-    function showToc(open) {
-      toc.hidden = !open;
-      document.getElementById('tocBtn').setAttribute('aria-pressed', open);
-      if (wide.matches) storeSet('opdshelf:toc', open ? '1' : '0');
-      requestAnimationFrame(() => { if (rendition.manager) rendition.resize(); });
-    }
-    showToc(wide.matches && storeGet('opdshelf:toc') !== '0');
-    document.getElementById('tocBtn').onclick = () => showToc(toc.hidden);
-    // Narrowed to a phone's width the contents would cover the page: they close,
-    // and come back beside it if they were there when it widens again
-    wide.addEventListener('change', () => showToc(wide.matches && storeGet('opdshelf:toc') !== '0'));
+    // The old 'toc' key was also set on page load, even with no user action.
+    const closeList = ReaderChrome.sidebar('opdshelf:toc-open', () => {
+      if (rendition.manager) rendition.resize();
+    });
     // Contents or bookmarks, in the same panel
     const tabs = [document.getElementById('tocTab'), document.getElementById('bookmarkTab')];
     function showTab(tab, focus) {
@@ -238,11 +231,14 @@
     document.getElementById('prev').onclick = prev;
     document.getElementById('next').onclick = next;
     const onKey = (e) => {
+      if (shelfComposing(e) || e.defaultPrevented || e.altKey || e.metaKey || e.ctrlKey) return;
+      if (e.key === ' ' && e.target.closest?.('button, a')) return;
       // Not while typing, nor on the tabs and lists of the panels
-      if (e.target && e.target.closest && e.target.closest('input, textarea, select, dialog, [role="tab"], .notes-panel, .toc')) return;
+      if (e.target.closest?.('input, textarea, select, [contenteditable], dialog, [role="tab"], .notes-panel, .toc, .typo-panel')) return;
       if (e.key === 'ArrowLeft' || e.key === 'PageUp') prev();
-      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') next();
-      if (e.key === 'Escape' && !wide.matches && document.getElementById('searchPanel').hidden) showToc(false);
+      else if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') next();
+      else return;
+      e.preventDefault();
     };
     document.addEventListener('keydown', onKey);
     rendition.on('keydown', onKey);
@@ -255,8 +251,8 @@
     // Swipe inside the book
     let touchX = null;
     rendition.on('touchstart', (e) => { touchX = e.changedTouches[0].screenX; });
-    rendition.on('touchend', (e) => {
-      if (touchX === null) return;
+    rendition.on('touchend', (e, contents) => {
+      if (touchX === null || contents?.window.getSelection()?.isCollapsed === false) return;
       const dx = e.changedTouches[0].screenX - touchX;
       if (Math.abs(dx) > 50) (dx < 0 ? next : prev)();
       touchX = null;
@@ -279,7 +275,7 @@
         button.onclick = () => {
           markMoved();
           rendition.display(target.href).catch(() => ReaderSync.toast(t('Cannot open this book: {reason}', { reason: button.textContent })));
-          if (!wide.matches) showToc(false);
+          closeList();
           readHere();
         };
         tocList.append(button);
@@ -466,7 +462,7 @@
         rendition.display(b.cfi || (locationsReady ? book.locations.cfiFromPercentage(b.percentage || 0) : undefined));
       },
       where: (b) => [b.chapter, Math.round((b.percentage || 0) * 100) + '%'].filter(Boolean).join(' · '),
-      closeList: () => showToc(false),
+      closeList,
       resize: () => { if (rendition.manager) rendition.resize(); },
     };
     tools = ReaderTools.mount(adapter);

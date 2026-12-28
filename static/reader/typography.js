@@ -6,7 +6,8 @@
   const DEFAULTS = { font: 'original', spacing: 'normal', margins: 'normal', justify: false };
   const FONTS = {
     original: null,
-    serif: 'Georgia, "Iowan Old Style", "Times New Roman", serif',
+    serif: 'Georgia, "Iowan Old Style", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", serif',
+    pingfang: '"PingFang SC", "苹方-简", "Noto Sans CJK SC", system-ui, sans-serif',
     sans: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
   };
   const SPACING = { tight: 1.35, normal: 1.6, loose: 1.9 };
@@ -93,8 +94,9 @@
     panel.append(
       size,
       group(t('Font'), 'font', [
-        ['original', t('Book')],
+        ['original', t('Original')],
         ['serif', t('Serif'), 'font-family:' + FONTS.serif],
+        ['pingfang', t('PingFang'), 'font-family:' + FONTS.pingfang],
         ['sans', t('Sans'), 'font-family:' + FONTS.sans],
       ], settings, (v) => { settings.font = v; save(); }),
       group(t('Line spacing'), 'spacing', [
@@ -108,12 +110,14 @@
     document.getElementById('reader').append(panel);
 
     const open = (show) => {
+      if (show) document.dispatchEvent(new CustomEvent('readerpanel', { detail: { name: 'typography' } }));
       panel.hidden = !show;
       button.setAttribute('aria-expanded', show);
       button.setAttribute('aria-pressed', show);
       if (show) panel.querySelector('button').focus();
     };
     button.addEventListener('click', () => open(panel.hidden));
+    document.addEventListener('readerpanel', (e) => { if (e.detail.name !== 'typography') open(false); });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !panel.hidden) { open(false); button.focus(); }
     });

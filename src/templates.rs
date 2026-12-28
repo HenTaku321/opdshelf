@@ -37,8 +37,18 @@ pub fn asset_version() -> &'static str {
         let mut hasher = Sha256::new();
         for file in [
             "styles/app.css",
+            "styles/catalog.css",
+            "styles/reading-room.css",
+            "app/appearance.js",
+            "app/catalog.js",
             "app/common.js",
+            "app/github.js",
             "app/menu.js",
+            "reader/chrome.js",
+            "reader/epub.js",
+            "reader/typography.js",
+            "reader/tools.js",
+            "reader/steady.js",
             "reader/sync.js",
             "reader/pdf.js",
             "reader/xpointer.js",

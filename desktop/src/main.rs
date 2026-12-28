@@ -1,4 +1,51 @@
-use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
+use std::{collections::BTreeMap, fs, path::PathBuf};
+use tauri::{ipc::CapabilityBuilder, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+
+// Each launch has its own loopback port (and thus its own localStorage).
+// Only carry UI settings across origins. Never copy session or book data.
+const KEYS: &[&str] = &[
+    "opdshelf:appearance",
+    "opdshelf:paper",
+    "opdshelf:typography",
+    "opdshelf:fontsize",
+    "opdshelf:textsize",
+    "opdshelf:toc-open",
+    "opdshelf:toc-tab",
+    "opdshelf:pdf-toc",
+    "opdshelf:bars",
+    "opdshelf:comic-rtl",
+    "opdshelf:pdf-fit",
+    "opdshelf:pdf-paged-fit",
+    "opdshelf:pdf-layout",
+    "opdshelf:hl-color",
+    "reader.lang",
+    "catalog.grid",
+    "catalog.collapsed",
+    "catalog.navigation.v2",
+    "catalog.navigation.v2.scroll",
+    "catalog.navigation.v2.author",
+    "catalog.navigation.v2.expanded",
+];
+type Settings = BTreeMap<String, String>;
+struct Preferences(PathBuf);
+
+fn valid_settings(values: &Settings) -> bool {
+    values
+        .iter()
+        .all(|(key, value)| KEYS.contains(&key.as_str()) && value.len() <= 32768)
+}
+
+#[tauri::command]
+fn save_preferences(file: tauri::State<'_, Preferences>, values: Settings) -> Result<(), String> {
+    if !valid_settings(&values) {
+        return Err("invalid display settings".into());
+    }
+    let bytes = serde_json::to_vec(&values).map_err(|e| e.to_string())?;
+    let tmp = file.0.with_extension(format!("tmp-{}", std::process::id()));
+    fs::write(&tmp, bytes)
+        .and_then(|()| fs::rename(tmp, &file.0))
+        .map_err(|e| e.to_string())
+}
 
 fn allow_navigation(url: &Url, port: u16) -> bool {
     // WebKitGTK also checks subframes. epub.js renders each chapter in a
@@ -9,6 +56,7 @@ fn allow_navigation(url: &Url, port: u16) -> bool {
 
 fn main() {
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![save_preferences])
         .setup(|app| {
             let data = std::env::var_os("DESKTOP_DIR")
                 .map(std::path::PathBuf::from)
@@ -31,16 +79,42 @@ fn main() {
                 })
             });
             let port = rx.recv()?;
-            WebviewWindowBuilder::new(
-                app,
-                "shelf",
-                WebviewUrl::External(format!("http://127.0.0.1:{port}/admin").parse()?),
-            )
-            .on_navigation(move |url| allow_navigation(url, port))
-            .title("OPDShelf")
-            .inner_size(1180., 800.)
-            .min_inner_size(620., 480.)
-            .build()?;
+            let origin = format!("http://127.0.0.1:{port}");
+            app.add_capability(
+                CapabilityBuilder::new("shelf-chrome")
+                    .window("shelf")
+                    .local(false)
+                    .remote(format!("{origin}/*"))
+                    .permission("core:window:allow-close")
+                    .permission("core:window:allow-minimize")
+                    .permission("core:window:allow-is-maximized")
+                    .permission("core:window:allow-toggle-maximize")
+                    .permission("core:window:allow-start-dragging")
+                    .permission("core:window:allow-start-resize-dragging")
+                    .permission("allow-save-preferences"),
+            )?;
+            let file = data.join("preferences.json");
+            let values = fs::read(&file)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
+                .filter(valid_settings)
+                .unwrap_or_default();
+            app.manage(Preferences(file));
+            let prefs = serde_json::json!({"keys":KEYS,"values":values});
+            let init = format!(
+                "if (window === window.top && location.origin === '{origin}' &&
+                  (location.pathname === '/admin' || location.pathname.startsWith('/read/')))
+                    window.__SHELF_DESKTOP__ = {prefs};"
+            );
+            WebviewWindowBuilder::new(app, "shelf", WebviewUrl::External(format!("{origin}/admin").parse()?))
+                .data_directory(data.join("share/local.opdshelf.library"))
+                .decorations(false)
+                .initialization_script(init)
+                .on_navigation(move |url| allow_navigation(url, port))
+                .title("OPDShelf")
+                .inner_size(1180., 800.)
+                .min_inner_size(620., 480.)
+                .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -50,6 +124,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_bounded_display_settings_can_be_saved() {
+        let valid = |key: &str, value: &str| valid_settings(&Settings::from([(key.into(), value.into())]));
+        assert!(valid("opdshelf:appearance", "dark"));
+        assert!(!valid("opdshelf:position:book", "data"));
+        assert!(!valid("opdshelf:bars", &"x".repeat(32769)));
+    }
 
     #[test]
     fn allow_reader_and_epub_frames_only_on_the_expected_origins() {

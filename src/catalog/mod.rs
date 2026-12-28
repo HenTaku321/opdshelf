@@ -255,6 +255,7 @@ async fn scan(s: &Service) {
 }
 async fn home(State(s): State<Service>) -> Response {
     let html = include_str!("../../views/catalog.html")
+        .replace("@VERSION@", crate::templates::asset_version())
         .replace("@CSRF@", &s.app.auth.csrf_token())
         .replace("@MODE@", if s.mirror() { "desktop" } else { "server" })
         .replace("@LOGIN@", if s.app.auth.enabled() { "1" } else { "0" });
@@ -265,7 +266,7 @@ async fn home(State(s): State<Service>) -> Response {
             ("referrer-policy", "no-referrer"),
             (
                 "content-security-policy",
-                "default-src 'self'; img-src 'self' https: data:; base-uri 'none'; frame-ancestors 'none'",
+                "default-src 'self'; connect-src 'self' ipc:; img-src 'self' https: data:; base-uri 'none'; frame-ancestors 'none'",
             ),
         ],
         axum::response::Html(html),
@@ -285,6 +286,9 @@ async fn filters(State(s): State<Service>, Json(v): Json<Value>) -> Api {
     Ok(Json(s.db.task(move |c| db::page(c, &v)).await?))
 }
 async fn list(State(s): State<Service>, Path(name): Path<String>) -> Api {
+    if name == "continue-reading" {
+        return Ok(Json(s.db.task(|c| db::continue_reading(c)).await?));
+    }
     if name == "jobs" && s.mirror() {
         return Ok(Json(
             s.remote("GET", "jobs")?

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" class="dark" data-mode="@MODE@" data-login="@LOGIN@">
+<html lang="zh-CN" data-mode="@MODE@" data-login="@LOGIN@">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,16 +7,19 @@
     <title>OPDShelf · 书库</title>
     <link rel="icon" href="/static/icon.png" />
     <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css" />
-    <link rel="stylesheet" href="/static/styles/app.css" />
-    <link rel="stylesheet" href="/static/styles/catalog.css?v=authors-text-1" />
-    <script defer src="/static/app/catalog.js?v=authors-text-2"></script>
-    <script defer src="/static/app/github.js"></script>
+    <script src="/static/app/appearance.js?v=@VERSION@"></script>
+    <link rel="stylesheet" href="/static/styles/app.css?v=@VERSION@" />
+    <link rel="stylesheet" href="/static/styles/reading-room.css?v=@VERSION@" />
+    <link rel="stylesheet" href="/static/styles/catalog.css?v=@VERSION@" />
+    <script defer src="/static/app/common.js?v=@VERSION@"></script>
+    <script defer src="/static/app/catalog.js?v=@VERSION@"></script>
+    <script defer src="/static/app/github.js?v=@VERSION@"></script>
   </head>
   <body>
     <div id="shelf" class="app">
-      <aside class="side">
-        <div class="brand">
-          <img src="/static/icon.png" alt="" />OPDShelf<button
+      <aside class="side" id="sidebar">
+        <div class="brand" data-drag>
+          <i class="fas fa-book-open" aria-hidden="true"></i>OPDShelf<button
             id="closeNav"
             class="mobile icon-btn"
             aria-label="收起导航"
@@ -26,22 +29,31 @@
         </div>
         <nav class="nav" id="nav" aria-label="书库"></nav>
         <div class="foot">
+          <div class="switcher" role="group" aria-label="外观">
+            <button data-appearance="system"><i class="fas fa-circle-half-stroke"></i>自动</button>
+            <button data-appearance="light"><i class="fas fa-sun"></i>浅色</button>
+            <button data-appearance="dark"><i class="fas fa-moon"></i>深色</button>
+          </div>
           <small id="sync"></small
           ><button class="nav-item" id="manage">
             <i class="fas fa-sliders"></i>书库管理
           </button>
         </div>
       </aside>
+      <button type="button" id="scrim" aria-label="关闭侧栏" tabindex="-1"></button>
       <main>
-        <header class="line">
-          <button id="menu" class="mobile icon-btn" aria-label="打开导航">
-            <i class="fas fa-bars"></i>
+        <header class="line" data-titlebar>
+          <button id="menu" class="icon-btn" aria-label="切换侧栏" aria-controls="sidebar" title="切换侧栏">
+            <svg viewBox="0 0 20 18" width="20" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <rect x="1" y="2" width="18" height="14" rx="3"/><path d="M7 2v14M3 6h2m-2 3h2"/>
+            </svg>
           </button>
+          <div id="scope" class="switcher" role="radiogroup" aria-label="搜索范围">
+            <label><input class="visually-hidden" type="radio" name="scope" value="catalog" checked />书目</label>
+            <label><input class="visually-hidden" type="radio" name="scope" value="text" />全库正文</label>
+          </div>
           <div class="query">
-            <select id="scope" aria-label="搜索范围" class="input">
-              <option value="catalog">书目</option>
-              <option value="text">全库正文</option>
-            </select>
+            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
             <input
               type="search"
               id="q"
@@ -49,6 +61,7 @@
               aria-label="搜索书库"
             />
           </div>
+          <span class="drag-space"></span>
           <button
             class="icon-btn"
             id="filter"
@@ -75,24 +88,37 @@
             <i class="fas fa-plus"></i><span>导入</span></button
           ><input type="file" hidden multiple id="files" />
         </header>
-        <div class="line bar">
-          <h1 id="heading">全部书籍</h1>
-          <small id="count"></small><span class="spacer"></span
-          ><button class="btn" id="select">选择</button>
-          <select class="input" id="sort" aria-label="排序">
-            <option value="date-desc">最新加入</option>
-            <option value="date-asc">最早加入</option>
-            <option value="title">书名升序</option>
-            <option value="name-desc">书名降序</option>
-          </select>
-        </div>
-        <div id="bulk" class="line" hidden>
-          <button class="btn" id="checkPage">全选本页</button
-          ><button class="btn" id="batch">批量编辑</button
-          ><button class="btn" id="fill" title="联网查找所选书籍缺少的作者、出版社、简介等，不覆盖现有资料">联网补齐缺失的书目信息</button
-          ><small id="selected"></small>
-        </div>
         <section id="results" class="books grid">
+          <section id="continue" aria-labelledby="continueTitle" hidden>
+            <div class="line bar">
+              <h2 id="continueTitle">继续阅读</h2><span class="spacer"></span>
+              <button id="allReading">全部在读 <i class="fas fa-chevron-right"></i></button>
+              <button class="icon-btn" id="recentPrev" aria-label="向前浏览"><i class="fas fa-chevron-left"></i></button>
+              <button class="icon-btn" id="recentNext" aria-label="向后浏览"><i class="fas fa-chevron-right"></i></button>
+            </div>
+            <div id="recent"></div>
+          </section>
+          <div class="library-actions">
+            <div class="line bar">
+              <h1 id="heading">全部书籍</h1>
+              <small id="count"></small><span class="spacer"></span>
+              <button class="btn" id="select">选择</button>
+              <label class="sort-select">
+                <select class="input" id="sort" aria-label="排序">
+                  <option value="date-desc">最新加入</option>
+                  <option value="date-asc">最早加入</option>
+                  <option value="title">书名升序</option>
+                  <option value="name-desc">书名降序</option>
+                </select><i class="fas fa-chevron-down" aria-hidden="true"></i>
+              </label>
+            </div>
+            <div id="bulk" class="line" hidden>
+              <button class="btn" id="checkPage">全选本页</button>
+              <button class="btn" id="batch">批量编辑</button>
+              <button class="btn" id="fill" title="联网查找所选书籍缺少的作者、出版社、简介等，不覆盖现有资料">联网补齐缺失的书目信息</button>
+              <small id="selected"></small>
+            </div>
+          </div>
           <div class="list" id="list"></div>
           <p id="empty" hidden>没找到书籍</p>
         </section>

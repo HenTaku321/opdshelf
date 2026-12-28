@@ -163,15 +163,7 @@
     pdf, base: first.getViewport({ scale: 1 }), startPage, sync, paintHit,
     changed: () => tools?.update(),
   });
-  const toc = document.getElementById('toc');
-  function showList(open) {
-    toc.hidden = !open;
-    document.getElementById('tocBtn').setAttribute('aria-pressed', open);
-  }
-  document.getElementById('tocBtn').onclick = () => showList(toc.hidden);
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !toc.hidden && !window.matchMedia('(min-width: 761px)').matches) showList(false);
-  });
+  const closeList = ReaderChrome.sidebar('opdshelf:pdf-toc');
   tools = ReaderTools.mount({
     documentId,
     sections: () => pdf.numPages,
@@ -199,7 +191,7 @@
     isHere: (b) => Number(b.page || b.pos0) === currentPage(),
     goTo: (b) => goTo(Math.min(pdf.numPages, Math.max(1, Number(b.page || b.pos0) || 1))),
     where: (b) => t('Page {page} of {total}', { page: b.page || b.pos0, total: pdf.numPages }),
-    closeList: () => showList(false),
+    closeList,
   });
 
   if (from) ReaderSync.toast(t('Continuing from {device} (page {page})', { device: from, page: startPage }));

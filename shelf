@@ -92,8 +92,7 @@ case ${1:-help} in
         export DESKTOP_DIR="${DESKTOP_DIR:-$base/.local/desktop}"
         mkdir -p "$DESKTOP_DIR"
         DESKTOP_DIR=$(cd "$DESKTOP_DIR" && pwd -P)
-        export XDG_CACHE_HOME="$DESKTOP_DIR/cache" XDG_CONFIG_HOME="$DESKTOP_DIR/config"
-        export XDG_DATA_HOME="$DESKTOP_DIR/share" XDG_STATE_HOME="$DESKTOP_DIR/state"
+        # WebKit's profile is set by the app; GTK and Fcitx need the session XDG paths.
         if [ -x "${SHELF_DESKTOP_FILE:-$base/.local/opdshelf}" ]; then exec "${SHELF_DESKTOP_FILE:-$base/.local/opdshelf}"; fi
         if [ -x desktop/target/release/opdshelf-desktop ]; then exec desktop/target/release/opdshelf-desktop; fi
         if [ -x desktop/target/debug/opdshelf-desktop ]; then exec desktop/target/debug/opdshelf-desktop; fi

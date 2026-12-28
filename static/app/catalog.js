@@ -49,28 +49,29 @@ let books = [],
   lastPage = 1;
 const expandedWorks = new Set();
 const navKey = "catalog.navigation.v2";
+const scope = () => $("scope").querySelector('input:checked').value;
 let navSeq = 0;
-let navScroll = Number(localStorage.getItem(navKey + ".scroll")) || 0;
+let navScroll = Number(storeGet(navKey + ".scroll")) || 0;
 let textAfter = [0], nextHit = null, catalogHeading = '全部书籍';
 let resultScroll = Number(sessionStorage.getItem(navKey + '.results')) || 0;
 let scanTimer, indexTimer;
 function remember() {
-  localStorage.setItem(navKey, JSON.stringify({
+  storeSet(navKey, JSON.stringify({
     query, heading: catalogHeading, sort: $("sort").value,
-    q: $("q").value, scope: $("scope").value,
-    cursors: $("scope").value === "text" ? textAfter.slice(0, query.page) : undefined,
+    q: $("q").value, scope: scope(),
+    cursors: scope() === "text" ? textAfter.slice(0, query.page) : undefined,
   }));
 }
 function restore() {
   try {
-    const saved = JSON.parse(localStorage.getItem(navKey));
+    const saved = JSON.parse(storeGet(navKey));
     if (saved && Number.isSafeInteger(saved.query?.page) && saved.query.page > 0) {
       for (const key of ["page", "filter", "shelf", "missing"])
         if (Object.hasOwn(saved.query, key)) query[key] = saved.query[key];
       catalogHeading = saved.heading || "全部书籍";
       $("q").value = saved.q || "";
       if (saved.scope === 'text') {
-        $("scope").value = 'text';
+        $("scope").querySelector('[value=text]').checked = true;
         if (Array.isArray(saved.cursors) && saved.cursors.length >= query.page && saved.cursors.every(Number.isSafeInteger)) textAfter = saved.cursors;
         else query.page = 1;
       }
@@ -80,7 +81,7 @@ function restore() {
 }
 $("nav").onscroll = () => {
   navScroll = $("nav").scrollTop;
-  localStorage.setItem(navKey + ".scroll", String(navScroll));
+  storeSet(navKey + ".scroll", String(navScroll));
 };
 window.addEventListener('pagehide', () => {
   sessionStorage.setItem(navKey + '.results', String($("results").scrollTop));
@@ -169,12 +170,39 @@ $("close").onclick = closeDialog;
 $("dialog").onclick = (e) => {
   if (e.target === $("dialog")) closeDialog();
 };
-$("menu").onclick = () => $("shelf").classList.add("open");
-$("closeNav").onclick = () => $("shelf").classList.remove("open");
+const compact = matchMedia('(max-width: 760px)');
+function sidebar(show) {
+  $("shelf").classList.toggle("open", compact.matches && show);
+  $("shelf").classList.toggle("collapsed", !compact.matches && !show);
+  $("menu").setAttribute("aria-expanded", String(show));
+  $("shelf").querySelector('main').inert = compact.matches && show;
+  if (show) {
+    $("nav").scrollTop = navScroll;
+    if (compact.matches) $("closeNav").focus();
+  }
+}
+function restoreSidebar() {
+  sidebar(!compact.matches && storeGet('catalog.collapsed') !== 'true');
+}
+restoreSidebar();
+compact.addEventListener('change', restoreSidebar);
+$("menu").onclick = () => {
+  const show = $("menu").getAttribute('aria-expanded') !== 'true';
+  if (!compact.matches) storeSet('catalog.collapsed', !show);
+  sidebar(show);
+};
+$("scrim").onclick = $("closeNav").onclick = () => {
+  if (!compact.matches) return;
+  sidebar(false);
+  $("menu").focus();
+};
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $("shelf").classList.contains('open') && !$("dialog").open) $("closeNav").click();
+});
 function navigate(name, params = {}) {
   clearTimeout(delay);
   catalogHeading = name;
-  $("scope").value = "catalog";
+  $("scope").querySelector('[value=catalog]').checked = true;
   setScope();
   for (const key of Object.keys(query)) delete query[key];
   Object.assign(query, params, { page: 1 });
@@ -192,13 +220,12 @@ async function nav() {
     api("tags"),
     api("authors"),
   ]);
-  if (myNav !== navSeq) return;
+  if (myNav !== navSeq || document.activeElement?.id === 'authorQuery') return;
   if (query.shelf && !shelves.some(s => s.name === query.shelf)) {
     return navigate("全部书籍");
   }
   const n = $("nav");
-  const term = $("authorQuery")?.value ?? localStorage.getItem(navKey + ".author") ?? "";
-  const refocus = document.activeElement?.id === "authorQuery";
+  const term = $("authorQuery")?.value ?? storeGet(navKey + ".author") ?? "";
   n.replaceChildren();
   const counts = Object.fromEntries(stats.states);
   function item(name, image, params = {}, count = "", parent = n) {
@@ -251,17 +278,18 @@ async function nav() {
       item(a.name, "user", {filter:{field:"authors",value:a.name}}, a.count, authorList);
     if (!authorList.childElementCount) authorList.append(el("small", "", "没有匹配的作者"));
   };
-  authorQ.oninput = () => {
-    localStorage.setItem(navKey + ".author", authorQ.value);
+  authorQ.oninput = authorQ.oncompositionend = (e) => {
+    if (shelfComposing(e) || storeGet(navKey + '.author') === authorQ.value) return;
+    storeSet(navKey + ".author", authorQ.value);
     drawAuthors();
   };
   group.append(toggle, authorQ, authorList);
-  group.open = localStorage.getItem(navKey + ".expanded") === "true";
+  group.open = storeGet(navKey + ".expanded") === "true";
   if (group.open) drawAuthors();
   group.ontoggle = () => {
     if (!group.isConnected) return;
     if (group.open && !authorList.childElementCount) drawAuthors();
-    localStorage.setItem(navKey + ".expanded", String(group.open));
+    storeSet(navKey + ".expanded", String(group.open));
   };
   n.append(group, el("h2", "", "我的书架"));
   for (const s of shelves)
@@ -272,7 +300,6 @@ async function nav() {
   if (tags.length) n.append(el("h2", "", "标签"));
   for (const t of tags)
     item(t.name, "tag", { filter: { field: "tags", value: t.name } }, t.count);
-  if (refocus) authorQ.focus({ preventScroll: true });
   n.scrollTop = navScroll;
   $("sync").textContent = stats.busy
     ? "正在扫描…"
@@ -285,6 +312,7 @@ function choose(value) {
   choosing = value;
   selection.clear();
   $("bulk").hidden = !value;
+  $("continue").hidden = !showRecent() || !$("recent").childElementCount;
   $("select").textContent = value ? "取消" : "选择";
   render();
 }
@@ -332,6 +360,69 @@ function readLink(book, file, cls, text) {
       localStorage.setItem("catalog.file:" + book.id, file.id);
   return link;
 }
+function bookCover(meta, embedded) {
+  const cover = el('div', 'thumb');
+  const fallback = () => {
+    cover.replaceChildren();
+    placeholderCover(cover, meta.title, (meta.authors || []).join('、'));
+  };
+  if (meta.cover_url || embedded) {
+    const img = Object.assign(el('img'), {
+      loading: 'lazy', alt: '', referrerPolicy: 'no-referrer',
+      onerror: () => {
+        if (!embedded || !meta.cover_url) return fallback();
+        img.onerror = fallback;
+        img.src = '/thumb/' + embedded;
+      },
+    });
+    img.src = meta.cover_url || '/thumb/' + embedded;
+    cover.append(img);
+  } else fallback();
+  return cover;
+}
+
+const showRecent = () => !choosing && query.page === 1 && !query.filter && !query.shelf &&
+  !query.missing && scope() === 'catalog' && !$("q").value.trim();
+const rail = $("recent");
+$("results").addEventListener('scroll', () => {
+  $("results").parentElement.classList.toggle('scrolled', $("results").scrollTop > 1);
+});
+function railButtons() {
+  const end = rail.scrollWidth - rail.clientWidth;
+  $("recentPrev").hidden = $("recentNext").hidden = end < 2;
+  $("recentPrev").disabled = rail.scrollLeft <= 1;
+  $("recentNext").disabled = rail.scrollLeft >= end - 1;
+}
+rail.onscroll = railButtons;
+new ResizeObserver(railButtons).observe(rail);
+$("recentPrev").onclick = () => rail.scrollBy({ left: -rail.clientWidth * .85 });
+$("recentNext").onclick = () => rail.scrollBy({ left: rail.clientWidth * .85 });
+$("allReading").onclick = () => navigate('在读', { filter: { field: 'status', value: 'reading' } });
+let lastRail;
+function continueReading(items) {
+  $("continue").hidden = !showRecent() || !items.length;
+  const key = JSON.stringify(items);
+  if (key === lastRail) return;
+  lastRail = key;
+  rail.replaceChildren();
+  for (const item of items) {
+    const link = el('a', 'resume');
+    link.href = '/read/' + item.file;
+    link.title = '继续阅读 · ' + item.title;
+    link.onclick = () => storeSet('catalog.file:' + item.id, item.file);
+    const info = el('div', 'resume-info');
+    const meter = el('progress');
+    meter.value = item.progress;
+    meter.setAttribute('aria-label', '阅读进度');
+    const percent = item.progress < .005 ? '<1%' : Math.round(item.progress * 100) + '%';
+    info.append(el('strong', '', item.title), el('small', '', (item.authors || []).join('、') || '未知作者'),
+      el('span', 'resume-status', item.format + ' · 已读 ' + percent), meter);
+    link.append(bookCover(item, item.cover), info);
+    rail.append(link);
+  }
+  railButtons();
+}
+
 function render() {
   const list = $("list");
   list.replaceChildren();
@@ -353,26 +444,7 @@ function render() {
         (isExpanded ? " expanded" : ""),
     );
     card.setAttribute("aria-label", m.title);
-    const cover = el("div", "thumb"),
-      fallback = () =>
-        cover.replaceChildren(
-          el("span", "", (f || files[0])?.format || "缺失"),
-        );
-    const embedded = files.find((file) => file.cover);
-    if (m.cover_url || embedded) {
-      const img = Object.assign(el("img"), {
-        loading: "lazy",
-        alt: "",
-        referrerPolicy: "no-referrer",
-        onerror: () => {
-          if (!embedded || !m.cover_url) return fallback();
-          img.onerror = fallback;
-          img.src = "/thumb/" + embedded.id;
-        },
-      });
-      img.src = m.cover_url || "/thumb/" + embedded.id;
-      cover.append(img);
-    } else fallback();
+    const cover = bookCover(m, files.find((file) => file.cover)?.id);
     const name = el("div", "name"),
       title = el("div", "book-title");
     if (choosing) {
@@ -481,12 +553,20 @@ function render() {
     list.append(card);
   }
 }
+function searchHint() {
+  const text = scope() === 'text';
+  const q = $("q");
+  q.title = text ? '搜索全库 EPUB 正文' : '搜索书名、作者、ISBN 或文件名';
+  q.placeholder = q.clientWidth >= 210 ? q.title : text ? '搜索正文' : '搜索书库';
+}
+new ResizeObserver(searchHint).observe($("q"));
 function setScope() {
-  const textMode = $("scope").value === "text";
+  const textMode = scope() === "text";
   $("heading").textContent = textMode ? '全库正文' : catalogHeading;
-  for (const id of ["filter", "view", "select", "sort"]) $(id).hidden = textMode;
+  for (const id of ["filter", "view", "select"]) $(id).hidden = textMode;
+  $("sort").parentElement.hidden = textMode;
   $("results").classList.toggle("passages", textMode);
-  $("q").placeholder = textMode ? "搜索全库 EPUB 正文" : "搜索书名、作者、ISBN 或文件名";
+  searchHint();
   $("q").maxLength = textMode ? 96 : 1024;
   if (textMode) $("q").value = Array.from($("q").value).slice(0, 96).join('');
 }
@@ -496,7 +576,7 @@ $("scope").onchange = () => {
   setScope();
   query.page = 1;
   load();
-  $("q").focus();
+  if (!document.activeElement?.matches('#scope input:focus-visible')) $("q").focus();
 };
 async function searchText(mySeq) {
   const q = $("q").value.trim();
@@ -542,15 +622,15 @@ async function load() {
   clearTimeout(indexTimer);
   const mySeq = ++seq;
   remember();
-  if ($("scope").value === "text") return searchText(mySeq);
+  if (!showRecent()) $("continue").hidden = true;
+  if (scope() === "text") return searchText(mySeq);
   $("empty").textContent = "没找到书籍";
-  const result = await api("catalog", {
-    ...query,
-    limit: 100,
-    q: $("q").value,
-    sort: $("sort").value,
-  });
+  const [result, ongoing] = await Promise.all([
+    api("catalog", { ...query, limit: 100, q: $("q").value, sort: $("sort").value }),
+    showRecent() ? api('continue-reading').catch(() => ({ items: [] })) : null,
+  ]);
   if (mySeq !== seq) return;
+  if (ongoing) continueReading(ongoing.items);
   books = result.items;
   lastPage = Math.max(1, Math.ceil(result.total / result.limit));
   if (query.page > lastPage) {
@@ -568,12 +648,19 @@ async function load() {
 }
 const update = () => Promise.all([load(), nav()]);
 function refresh() {
+  if (shelfComposing() || document.activeElement?.id === 'authorQuery') {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(refresh, 1800);
+    return;
+  }
   resultScroll = $("results").scrollTop;
   return update();
 }
 let delay;
-$("q").oninput = () => {
+$("q").oncompositionstart = () => clearTimeout(delay);
+$("q").oninput = $("q").oncompositionend = (e) => {
   clearTimeout(delay);
+  if (shelfComposing(e)) return;
   delay = setTimeout(() => {
     query.page = 1;
     load();
@@ -588,14 +675,14 @@ $("prev").onclick = () => {
   load();
 };
 $("next").onclick = () => {
-  if ($("scope").value === "text") textAfter[query.page] = nextHit;
+  if (scope() === "text") textAfter[query.page] = nextHit;
   query.page++;
   load();
 };
 function view(grid) {
   $("results").classList.toggle("grid", grid);
   $("view").replaceChildren(icon(grid ? "list" : "grip"));
-  localStorage.setItem("catalog.grid", String(grid));
+  storeSet("catalog.grid", grid);
 }
 $("view").onclick = () => view(!$("results").classList.contains("grid"));
 view(localStorage.getItem("catalog.grid") !== "false");
@@ -1184,7 +1271,7 @@ async function manage() {
     localStorage.getItem("reader.lang") || "zh",
   );
   lang.onchange = () => {
-    localStorage.setItem("reader.lang", lang.value);
+    storeSet("reader.lang", lang.value);
     language();
   };
   body.append(label("阅读器语言", lang));
@@ -1238,10 +1325,10 @@ function language() {
     "; Path=/; Max-Age=31536000; SameSite=Lax";
 }
 language();
-if (!localStorage.getItem("theme")) localStorage.setItem("theme", "dark");
 restore();
 setScope();
 update();
+window.addEventListener('pageshow', (e) => { if (e.persisted) refresh(); });
 if (desktop)
   setInterval(() => {
     if (!$("dialog").open && !choosing && !document.hidden) {

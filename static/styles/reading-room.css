@@ -1,0 +1,196 @@
+/* Shared surfaces, ink and window chrome for the shelf and reader. */
+:root {
+  --bg: #fffefa;
+  --pane: #fffefb;
+  --sidebar: #f5f3ef;
+  --fg: #28251f;
+  --muted: #706c64;
+  --line: #26221a19;
+  --line-strong: #29261930;
+  --soft: #5c482010;
+  --hover: #695a3d16;
+  --accent: #b7480a;
+  --orange: #f47522;
+  --tint: #ff811e20;
+  --on-accent: white;
+  --shadow: 0 14px 46px #3c260f1a, 0 2px 9px #3c260f0a;
+  --cover-shadow: 0 1px 3px #361c0b26, 0 6px 12px -4px #44200638;
+  --sans: "PingFang SC", "苹方-简", -apple-system, system-ui, "Noto Sans CJK SC", sans-serif;
+  --serif: "Iowan Old Style", Georgia, "Songti SC", "Noto Serif CJK SC", serif;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 16px;
+  --focus-ring: 0 0 0 3px var(--tint);
+  --titlebar: 54px;
+  --footbar: 42px;
+}
+html.dark {
+  --bg: #1a1917;
+  --pane: #242320;
+  --sidebar: #21201e;
+  --fg: #f3f0e9;
+  --muted: #b1aca2;
+  --line: #fff5db1a;
+  --line-strong: #fff5db32;
+  --soft: #fff3dd10;
+  --hover: #fff3dd15;
+  --accent: #ffa65a;
+  --orange: #ff913e;
+  --tint: #ff902327;
+  --on-accent: #281001;
+  --shadow: 0 15px 40px #0005;
+  --cover-shadow: 0 2px 4px #0005, 0 7px 14px -4px #0009;
+}
+body { -webkit-font-smoothing: auto; }
+:focus-visible { outline-color: var(--accent); }
+::selection { background: #ffaf596b; color: inherit; }
+.icon-btn { color: var(--fg); }
+.icon-btn:hover, .icon-btn[aria-pressed="true"] { color: var(--accent); background: var(--tint); }
+.btn-primary, .btn-primary:hover {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: transparent;
+}
+.input { border-color: var(--line-strong); }
+.input:focus { border-color: var(--accent); }
+input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
+
+/* Desktop only. Leave buttons, text fields and their labels out of drag areas. */
+.native :is([data-titlebar], [data-drag]) { user-select: none; -webkit-user-select: none; }
+.window-controls {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+}
+.window-controls::before {
+  content: '';
+  height: 19px;
+  margin-right: 6px;
+  border-left: 1px solid var(--line-strong);
+}
+.window-controls .icon-btn { width: 34px; height: 34px; font-size: 12px; color: var(--fg); }
+.window-controls .icon-btn:hover { background: var(--hover); }
+.window-controls .window-close { font-size: 16px; }
+.window-controls .window-close:hover { color: white; background: #d84536; }
+.resize-edge { position: fixed; z-index: 100; }
+.maximized .resize-edge { display: none; }
+.North, .South { left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+.East, .West { top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+.NorthEast, .NorthWest, .SouthEast, .SouthWest { width: 8px; height: 8px; }
+.NorthEast, .SouthWest { cursor: nesw-resize; }
+.NorthWest, .SouthEast { cursor: nwse-resize; }
+.North, .NorthEast, .NorthWest { top: 0; }
+.South, .SouthEast, .SouthWest { bottom: 0; }
+.East, .NorthEast, .SouthEast { right: 0; }
+.West, .NorthWest, .SouthWest { left: 0; }
+
+/* Paper is independent of the surrounding app theme. The top and bottom
+   margins stay the same size with the floating controls open or closed. */
+.reader[data-paper=light] { --page: #fffdf7; --ink: #231f1b; --link: #934312; }
+.reader[data-paper=gray] { --page: #e9e6df; --ink: #1f1e1b; --link: #843908; }
+.reader[data-paper=dark] { --page: #191816; --ink: #ede9df; --link: #ffbd77; }
+.reader {
+  position: relative;
+  height: 100dvh;
+  grid-template-rows: var(--titlebar) minmax(0, 1fr) var(--footbar);
+}
+.reader .stage, .reader .toc { grid-row: 2; }
+.reader .toc {
+  grid-column: 1;
+  background: var(--sidebar);
+  padding: 14px 12px;
+  scrollbar-width: thin;
+}
+.reader .toc button { line-height: 1.65; }
+.reader .toc button[aria-current=true] { color: var(--accent); background: var(--tint); }
+.reader .toc-tabs, .typo-options, .reader-bar .segmented { border-color: transparent; background: var(--soft); }
+.toc .toc-tabs button[aria-selected=true], .typo-options button[aria-pressed=true] {
+  background: var(--pane);
+  color: var(--accent);
+  box-shadow: 0 1px 3px #21130424;
+}
+.reader-bar, .reader-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  background: var(--pane);
+  transition: opacity .18s ease;
+}
+.reader-bar { top: 0; height: var(--titlebar); }
+.reader-foot { bottom: 0; height: var(--footbar); padding-inline: clamp(18px, 4vw, 72px); }
+.reader.immersive:not(.bars-visible) :is(.reader-bar,.reader-foot) {
+  opacity: 0;
+  pointer-events: none;
+}
+.reader.immersive:not(.bars-visible) .page-turn:not(:hover, :focus-visible) { opacity: 0; }
+.reader .track b { background: var(--orange); border-radius: 5px; }
+.reader-bar > a:first-child { color: var(--accent); margin-right: 4px; }
+.reader-bar .title { padding-left: 5px; }
+.reader-bar .title span { margin-left: 4px; }
+.reader-bar .segmented { margin-inline: 5px; border-radius: 16px; }
+.reader-bar .segmented button { border-radius: 50%; }
+.reader-bar .segmented button[aria-pressed=true] .swatch { outline: 2px solid var(--orange); outline-offset: 1px; }
+.swatch.light { background: #fffdf7; }
+.swatch.gray { background: #d5d1c7; box-shadow: none; }
+.swatch.dark { background: #191816; }
+#pinBars:not([aria-pressed=true]) i { transform: rotate(32deg); }
+.typo-panel {
+  top: calc(var(--titlebar) + 6px);
+  right: 14px;
+  width: min(352px, calc(100vw - 28px));
+  max-height: calc(100dvh - var(--titlebar) - 18px);
+  overflow-y: auto;
+  padding: 20px;
+  border-color: var(--line);
+}
+.typo-options button { padding: 2px; min-height: 32px; height: auto; }
+.typo-btn span { font-size: 19px; }
+.reader .notes-panel { box-shadow: var(--shadow); }
+.reader .text-page { padding-block: 8px 18px; }
+/* epub.js splits an even viewport into columns. Fractional CSS margins put
+   the entire WebKit frame between pixels even at 1x display scale. */
+@supports (width: round(down, 5px, 2px)) {
+  .reader .epub-viewer {
+    --gutter: max(48px + var(--page-margin, 4%), (100% - 1200px) / 2 + var(--page-margin, 4%));
+    --inset: round(nearest, var(--gutter), 1px);
+    inset: 4px auto 4px var(--inset);
+    width: round(down, 100% - 2 * var(--inset), 2px);
+  }
+  @media (min-width: 761px) {
+    .reader .stage:has(.notes-panel:not([hidden])) .epub-viewer {
+      --gutter: max(42px, (100% - 360px - 1120px) / 2);
+      width: round(down, 100% - 360px - 2 * var(--inset), 2px);
+    }
+  }
+  @media (max-width: 760px) {
+    .reader .epub-viewer { --gutter: max(30px, 20px + var(--page-margin, 4%) / 2); }
+  }
+}
+@media (max-width: 920px) {
+  .reader-bar { gap: 2px; padding-inline: 8px; }
+  .reader-bar .title span, .reader-bar #layoutName { display: none; }
+  .reader-bar .window-controls { margin-left: 0; gap: 0; }
+  .reader-bar .window-controls::before { margin-inline: 5px; }
+}
+@media (max-width: 760px) {
+  .reader .toc { grid-row: 2 / 3; top: 0; bottom: 0; }
+  .reader-bar .pdf-layout { padding-inline: 4px; }
+}
+@media (max-width: 690px) {
+  .reader-bar .segmented { margin: 0; background: none; padding: 0; border: 0; }
+  .reader-bar .segmented .icon-btn:not([aria-pressed=true]) { display: none; }
+  .reader-bar #syncState { display: none; }
+}
+@media (max-width: 520px) {
+  .reader-bar { padding-inline: 4px; gap: 0; }
+  .reader-bar .icon-btn:not(.pdf-layout) { width: min(10vw, 36px); }
+  .reader-bar .title { padding: 0; }
+  .reader-bar #controls { gap: 0; }
+  .reader-bar .pdf-layout { gap: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reader-bar, .reader-foot { transition: none; }
+}
