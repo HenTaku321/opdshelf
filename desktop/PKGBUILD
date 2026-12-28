@@ -10,14 +10,18 @@ source=("opdshelf-$pkgver.tar.zst")
 sha256sums=('SKIP')
 
 build() {
-  cd "$srcdir/opdshelf-$pkgver"
+  cd "$srcdir"
+  root=$(find . -mindepth 1 -maxdepth 1 -type d -name 'opdshelf-*' -print -quit)
+  cd "$root"
   npm ci --ignore-scripts --no-audit --no-fund
   npm run build
   cargo build --locked --release --manifest-path desktop/Cargo.toml
 }
 
 package() {
-  cd "$srcdir/opdshelf-$pkgver"
+  cd "$srcdir"
+  root=$(find . -mindepth 1 -maxdepth 1 -type d -name 'opdshelf-*' -print -quit)
+  cd "$root"
   install -Dm755 desktop/target/release/opdshelf-desktop "$pkgdir/usr/bin/opdshelf"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
