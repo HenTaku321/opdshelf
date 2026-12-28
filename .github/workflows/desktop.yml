@@ -59,12 +59,17 @@ jobs:
             archlinux:base-devel \
             bash -euc '
               pacman -Syu --noconfirm --needed gtk3 libayatana-appindicator librsvg openssl pkgconf rust webkit2gtk-4.1 zstd
-              cp -a /workspace /tmp/opdshelf
+              cp -a /workspace /tmp/opdshelf-build
               useradd --create-home builder
-              chown -R builder:builder /tmp/opdshelf
-              runuser -u builder -- cargo build --locked --release --manifest-path /tmp/opdshelf/desktop/Cargo.toml
-              runuser -u builder -- makepkg --force --noconfirm --clean --log --dir /tmp/opdshelf/desktop
-              cp /tmp/opdshelf/desktop/opdshelf-*.pkg.tar.zst /workspace/desktop/
+              chown -R builder:builder /tmp/opdshelf-build
+              runuser -u builder -- cargo build --locked --release --manifest-path /tmp/opdshelf-build/desktop/Cargo.toml
+              mkdir -p /tmp/opdshelf-package/desktop/target/release
+              cp /tmp/opdshelf-build/desktop/PKGBUILD /tmp/opdshelf-package/desktop/PKGBUILD
+              cp /tmp/opdshelf-build/desktop/target/release/opdshelf-desktop /tmp/opdshelf-package/desktop/target/release/
+              cp /tmp/opdshelf-build/LICENSE /tmp/opdshelf-package/LICENSE
+              chown -R builder:builder /tmp/opdshelf-package
+              runuser -u builder -- makepkg --force --noconfirm --clean --log --dir /tmp/opdshelf-package/desktop
+              cp /tmp/opdshelf-package/desktop/opdshelf-*.pkg.tar.zst /workspace/desktop/
             '
 
       - name: Verify package
