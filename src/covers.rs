@@ -2,6 +2,7 @@
 //! cached in DATA_DIR/cache, keyed by the book's path, size, mtime and cover source.
 
 use image::codecs::jpeg::JpegEncoder;
+use image::imageops::FilterType;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,12 @@ use crate::store::Store;
 
 pub const THUMB_WIDTH: u32 = 320;
 pub const THUMB_HEIGHT: u32 = 480;
+
+// One bounded source per book, shared by all card sizes (including HiDPI).
+// The regular OPDS thumbnail and older mirror clients still expect 320x480.
+pub(crate) const CARD_WIDTH: u32 = 384;
+pub(crate) const CARD_HEIGHT: u32 = 576;
+pub(crate) const CARD_CACHE: &str = "card2.jpg";
 
 fn cache_key(book: &Book) -> String {
     let mut hash = Sha256::new();
@@ -106,10 +113,10 @@ pub fn resize(data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Keep the low-memory catalog from decoding large scans or serving the full
 /// original as a fallback. A missing thumbnail does not affect the book itself.
-pub(crate) fn catalog_thumbnail(store: &Store, book: &Book, file: &Path) -> Option<(Vec<u8>, String)> {
+pub(crate) fn catalog_thumbnail(store: &Store, book: &Book, file: &Path) -> Option<Vec<u8>> {
     let source = book.meta.cover.as_ref()?;
-    let bytes = cached(&thumb_path(store, book), || catalog_render(store, file, source))?;
-    Some((bytes, "image/jpeg".into()))
+    let old = thumb_path(store, book);
+    cached(&old.with_extension(CARD_CACHE), || catalog_render(store, file, source)).or_else(|| std::fs::read(old).ok())
 }
 
 pub(crate) fn catalog_render(store: &Store, file: &Path, source: &CoverSource) -> Option<Vec<u8>> {
@@ -146,16 +153,51 @@ fn decode_catalog_thumb(data: &[u8]) -> Option<Vec<u8>> {
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(12 * 1024 * 1024);
     reader.limits(limits);
-    encode_thumb(reader.decode().ok()?).ok()
+    let image = reader.decode().ok()?;
+    let image = if image.width() > CARD_WIDTH || image.height() > CARD_HEIGHT {
+        image.resize(CARD_WIDTH, CARD_HEIGHT, FilterType::Lanczos3)
+    } else {
+        image
+    };
+    jpeg(image, 92).ok()
 }
 
 fn encode_thumb(image: image::DynamicImage) -> Result<Vec<u8>, String> {
-    let thumb = image.thumbnail(THUMB_WIDTH, THUMB_HEIGHT).to_rgb8();
+    jpeg(image.thumbnail(THUMB_WIDTH, THUMB_HEIGHT), 80)
+}
+
+fn jpeg(image: image::DynamicImage, quality: u8) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    thumb
-        .write_with_encoder(JpegEncoder::new_with_quality(&mut out, 80))
+    image
+        .into_rgb8()
+        .write_with_encoder(JpegEncoder::new_with_quality(&mut out, quality))
         .map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+/// WebKitGTK undersamples fine lettering when shrinking an image in CSS.
+/// Resample to the card's physical pixels with the same centered crop as
+/// object-fit: cover. Never upscale, or write per-window variants to disk.
+pub(crate) fn card_jpeg(bytes: &[u8], size: Option<(u32, u32)>) -> Option<Vec<u8>> {
+    let reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), image::ImageFormat::Jpeg);
+    let (w, h) = reader.into_dimensions().ok()?;
+    if w > CARD_WIDTH || h > CARD_HEIGHT {
+        return None;
+    }
+    let (width, height) = match size {
+        Some((width, height)) if width > 0 && height > 0 && width <= w && height <= h && (width, height) != (w, h) => {
+            (width, height)
+        }
+        None if w > THUMB_WIDTH || h > THUMB_HEIGHT => (THUMB_WIDTH, THUMB_HEIGHT),
+        _ => return None,
+    };
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg).ok()?;
+    let resized = if size.is_some() {
+        image.resize_to_fill(width, height, FilterType::Lanczos3)
+    } else {
+        image.resize(width, height, FilterType::Lanczos3)
+    };
+    jpeg(resized, 94).ok()
 }
 
 /// Moves the cached cover and thumbnail of a book to its new path, so they
@@ -228,6 +270,42 @@ mod tests {
         let decoded = image::load_from_memory(&thumb).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (THUMB_WIDTH, THUMB_HEIGHT));
         assert!(resize(b"junk").is_err());
+    }
+
+    #[test]
+    fn cards_filter_fine_strokes_and_crop_to_physical_pixels() {
+        // A one-pixel pattern should average to grey, not form stripes at 3:1.
+        let image = image::RgbImage::from_fn(330, 459, |x, _| image::Rgb([if x % 2 == 0 { 255 } else { 0 }; 3]));
+        let source = jpeg(image.into(), 95).unwrap();
+        let card = card_jpeg(&source, Some((102, 153))).unwrap();
+        let decoded = image::load_from_memory(&card).unwrap().to_luma8();
+        assert_eq!(decoded.dimensions(), (102, 153));
+        assert!(decoded.pixels().all(|p| (118..=138).contains(&p[0])));
+        assert!(card_jpeg(&source, Some((0, 153))).is_none());
+        assert!(card_jpeg(&source, Some((u32::MAX, 1))).is_none());
+        assert!(card_jpeg(&source, Some((330, 459))).is_none());
+    }
+
+    #[test]
+    fn catalog_master_preserves_small_images_and_supports_hidpi_and_legacy_cards() {
+        for (w, h) in [(40, 60), (800, 1200)] {
+            let image = image::RgbImage::from_pixel(w, h, image::Rgb([200, 10, 10]));
+            let master = decode_catalog_thumb(&jpeg(image.into(), 95).unwrap()).unwrap();
+            let decoded = image::load_from_memory(&master).unwrap();
+            assert_eq!(
+                (decoded.width(), decoded.height()),
+                (w.min(CARD_WIDTH), h.min(CARD_HEIGHT))
+            );
+            for (size, expected) in [(None, (320, 480)), (Some((324, 488)), (324, 488))] {
+                let card = card_jpeg(&master, size);
+                if w == 40 {
+                    assert!(card.is_none(), "don't invent detail by upscaling");
+                } else {
+                    let decoded = image::load_from_memory(&card.unwrap()).unwrap();
+                    assert_eq!((decoded.width(), decoded.height()), expected);
+                }
+            }
+        }
     }
 
     #[test]

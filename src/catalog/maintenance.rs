@@ -176,7 +176,10 @@ async fn check(s: &Service, f: &Value) -> Result<()> {
         p
     };
     let hash = format!("{:x}", sha.finalize());
-    let thumbnail = remote.then(|| storage::thumb_path(s, f)).transpose()?;
+    let thumbnail = remote
+        .then(|| storage::thumb_path(s, f))
+        .transpose()?
+        .map(|path| path.with_extension(crate::covers::CARD_CACHE));
     let store = s.app.library.store().clone();
     let cover_guard = if remote {
         Some(s.cover.clone().lock_owned().await)

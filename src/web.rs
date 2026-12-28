@@ -1688,7 +1688,7 @@ async fn cover(state: State<AppState>, headers: HeaderMap, path: Path<String>) -
     serve_cover(state, headers, path, false).await
 }
 
-pub(crate) async fn thumb(state: State<AppState>, headers: HeaderMap, path: Path<String>) -> Response {
+async fn thumb(state: State<AppState>, headers: HeaderMap, path: Path<String>) -> Response {
     serve_cover(state, headers, path, true).await
 }
 
@@ -1712,11 +1712,8 @@ async fn serve_cover(
         return StatusCode::NOT_FOUND.into_response();
     };
     let store = state.library.store().clone();
-    let indexed = state.index.is_some();
     let image = tokio::task::spawn_blocking(move || {
-        if thumbnail && indexed {
-            covers::catalog_thumbnail(&store, &book, &file)
-        } else if thumbnail {
+        if thumbnail {
             covers::thumbnail(&store, &book, &file)
         } else {
             covers::cover(&store, &book, &file)

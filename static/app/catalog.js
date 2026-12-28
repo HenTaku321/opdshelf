@@ -360,6 +360,26 @@ function readLink(book, file, cls, text) {
       localStorage.setItem("catalog.file:" + book.id, file.id);
   return link;
 }
+// Request physical pixels, not CSS pixels. WebKitGTK's downsampling otherwise
+// loses thin strokes, especially on the smaller Continue Reading cards.
+function sizeCover(img) {
+  const box = img.getBoundingClientRect();
+  const px = n => Math.round(n * window.devicePixelRatio);
+  const w = px(box.right) - px(box.left), h = px(box.bottom) - px(box.top);
+  if (!w || !h) return;
+  const url = img.dataset.thumb + '?v=2&w=' + w + '&h=' + h;
+  if (img.getAttribute('src') !== url) img.src = url;
+}
+let resizeCovers;
+function scheduleCovers() {
+  clearTimeout(resizeCovers);
+  resizeCovers = setTimeout(() => {
+    document.querySelectorAll('#results img[data-thumb]').forEach(sizeCover);
+  }, 150);
+}
+new ResizeObserver(scheduleCovers).observe($('results'));
+window.addEventListener('resize', scheduleCovers);
+
 function bookCover(meta, embedded) {
   const cover = el('div', 'thumb');
   const fallback = () => {
@@ -372,10 +392,13 @@ function bookCover(meta, embedded) {
       onerror: () => {
         if (!embedded || !meta.cover_url) return fallback();
         img.onerror = fallback;
-        img.src = '/thumb/' + embedded;
+        img.dataset.thumb = '/thumb/' + embedded;
+        sizeCover(img);
       },
     });
-    img.src = meta.cover_url || '/thumb/' + embedded;
+    const src = meta.cover_url || '/thumb/' + embedded;
+    if (src.startsWith('/thumb/')) img.dataset.thumb = src;
+    else img.src = src;
     cover.append(img);
   } else fallback();
   return cover;
@@ -552,6 +575,7 @@ function render() {
     }
     list.append(card);
   }
+  $('results').querySelectorAll('img[data-thumb]').forEach(sizeCover);
 }
 function searchHint() {
   const text = scope() === 'text';
@@ -681,6 +705,7 @@ $("next").onclick = () => {
 };
 function view(grid) {
   $("results").classList.toggle("grid", grid);
+  scheduleCovers();
   $("view").replaceChildren(icon(grid ? "list" : "grip"));
   storeSet("catalog.grid", grid);
 }
