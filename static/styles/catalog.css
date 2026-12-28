@@ -216,6 +216,15 @@ header.line {
   height: 100%;
   object-fit: cover;
 }
+#results .book[inert] .thumb { box-shadow: none; }
+#results .book[inert]::after {
+  content: "";
+  width: 70%;
+  max-width: 240px;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--soft);
+}
 #results .thumb .ph-art, #results .thumb .ph-author { color: white; white-space: normal; }
 #results .thumb .ph-title { line-height: 1.4; }
 #results .name {

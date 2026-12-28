@@ -98,6 +98,20 @@
   };
   document.addEventListener('DOMContentLoaded', () => {
     reader = document.getElementById('reader');
+    // Only traverse to a known catalog in this tab. Deep links, modified clicks
+    // and readers opened outside the catalog keep their normal /info/ link.
+    reader.querySelector('.reader-bar a[href^="/info/"]')?.addEventListener('click', e => {
+      if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const nav = window.navigation;
+      if (!nav?.currentEntry || !nav.traverseTo) return;
+      const previous = nav.entries()[nav.currentEntry.index - 1];
+      if (previous?.getState()?.opdshelf !== 'catalog') return;
+      e.preventDefault();
+      const fallback = e.currentTarget.href;
+      nav.traverseTo(previous.key).committed.catch(error => {
+        if (error.name !== 'AbortError') location.assign(fallback);
+      });
+    });
     const pin = document.getElementById('pinBars');
     pin.setAttribute('aria-pressed', pinned);
     pin.onclick = () => {

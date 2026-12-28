@@ -45,22 +45,24 @@ const query = { page: 1 },
 let books = [],
   choosing = false,
   seq = 0,
-  timer,
-  lastPage = 1;
+  timer;
 const expandedWorks = new Set();
 const navKey = "catalog.navigation.v2";
 const scope = () => $("scope").querySelector('input:checked').value;
 let navSeq = 0;
 let navScroll = Number(storeGet(navKey + ".scroll")) || 0;
 let textAfter = [0], nextHit = null, catalogHeading = '全部书籍';
-let resultScroll = Number(sessionStorage.getItem(navKey + '.results')) || 0;
+let resultScroll = 0;
+let currentPage, currentNav;
 let scanTimer, indexTimer;
 function remember() {
-  storeSet(navKey, JSON.stringify({
+  const view = JSON.stringify({
     query, heading: catalogHeading, sort: $("sort").value,
     q: $("q").value, scope: scope(),
     cursors: scope() === "text" ? textAfter.slice(0, query.page) : undefined,
-  }));
+  });
+  storeSet(navKey, view);
+  return view;
 }
 function restore() {
   try {
@@ -83,8 +85,9 @@ $("nav").onscroll = () => {
   navScroll = $("nav").scrollTop;
   storeSet(navKey + ".scroll", String(navScroll));
 };
+try { resultScroll = Number(sessionStorage.getItem(navKey + '.results')) || 0; } catch { }
 window.addEventListener('pagehide', () => {
-  sessionStorage.setItem(navKey + '.results', String($("results").scrollTop));
+  try { sessionStorage.setItem(navKey + '.results', String($("results").scrollTop)); } catch { }
 });
 const el = (type, cls = "", text = "") =>
   Object.assign(document.createElement(type), {
@@ -224,6 +227,12 @@ async function nav() {
   if (query.shelf && !shelves.some(s => s.name === query.shelf)) {
     return navigate("全部书籍");
   }
+  const { busy, message, pending } = stats;
+  showNav([{ busy, message, pending, states: stats.states }, shelves, tags, authors]);
+}
+function showNav(data) {
+  currentNav = data;
+  const [stats, shelves, tags, authors] = data;
   const n = $("nav");
   const term = $("authorQuery")?.value ?? storeGet(navKey + ".author") ?? "";
   n.replaceChildren();
@@ -446,20 +455,29 @@ function continueReading(items) {
   railButtons();
 }
 
+// Keep decoded covers and focus on unchanged cards when revalidating a restored
+// page. Book revisions cover metadata; file availability and preferences can
+// also change independently. Selection controls are always rebuilt.
+const cardKeys = new WeakMap();
 function render() {
   const list = $("list");
-  list.replaceChildren();
+  let index = 0;
   $("empty").hidden = !!books.length;
   $("selected").textContent = selection.size + " 本";
   for (const b of workGroups(books)) {
     const m = b.meta,
       files = b.files.filter((f) => f.present),
       formats = files.filter(readable),
-      last = formats.length > 1 && localStorage.getItem("catalog.file:" + b.id),
+      last = formats.length > 1 && storeGet("catalog.file:" + b.id),
       f = formats.find((file) => file.id === last) || formats[0],
       multiple = b.versions.length > 1,
       isExpanded = expandedWorks.has(b.id),
       chosen = b.versions.some((v) => selection.has(v.id));
+    const previous = list.children[index++];
+    const key = !choosing && JSON.stringify([
+      b.versions.map(v => [v.id, v.rev]), b.files, f?.id, isExpanded,
+    ]);
+    if (key && cardKeys.get(previous) === key) continue;
     const card = el(
       "article",
       "book work-card" +
@@ -573,8 +591,11 @@ function render() {
       }
       card.append(editions);
     }
-    list.append(card);
+    if (key) cardKeys.set(card, key);
+    if (previous) previous.replaceWith(card);
+    else list.append(card);
   }
+  while (list.childElementCount > index) list.lastElementChild.remove();
   $('results').querySelectorAll('img[data-thumb]').forEach(sizeCover);
 }
 function searchHint() {
@@ -602,13 +623,15 @@ $("scope").onchange = () => {
   load();
   if (!document.activeElement?.matches('#scope input:focus-visible')) $("q").focus();
 };
-async function searchText(mySeq) {
+async function searchText(mySeq, background) {
   const q = $("q").value.trim();
   if (query.page === 1) textAfter = [0];
-  $("pager").hidden = true;
-  $("count").textContent = "正在检索…";
-  $("list").replaceChildren();
-  $("empty").hidden = true;
+  if (!background) {
+    $("pager").hidden = true;
+    $("count").textContent = "正在检索…";
+    $("list").replaceChildren();
+    $("empty").hidden = true;
+  }
   const result = await api("fulltext", { q, after: textAfter[query.page - 1] });
   if (mySeq !== seq) return;
   if (result.ready + result.failed < result.total) {
@@ -624,6 +647,7 @@ async function searchText(mySeq) {
   $("next").disabled = !nextHit;
   $("empty").hidden = !!result.items.length;
   $("empty").textContent = !q ? "输入词语或短语，搜索所有已索引的 EPUB。" : "已索引的正文中没有匹配内容";
+  const passages = document.createDocumentFragment();
   for (const item of result.items) {
     const link = el("a", "passage");
     const excerpt = el("p");
@@ -634,33 +658,45 @@ async function searchText(mySeq) {
       before: parts[0].replace(/^…/, '').slice(-32), after: (parts[2] || '').replace(/…$/, '').slice(0, 32),
     });
     link.append(el("strong", "", item.title), el("small", "", (item.authors || []).join("、") + " · 第 " + (item.section + 1) + " 节"), excerpt);
-    $("list").append(link);
+    passages.append(link);
   }
-  restoreScroll();
+  $("list").replaceChildren(passages);
+  if (!background) restoreScroll();
 }
 function restoreScroll() {
   $("results").scrollTop = resultScroll;
   resultScroll = 0;
 }
-async function load() {
+async function load(background = false) {
   clearTimeout(indexTimer);
   const mySeq = ++seq;
-  remember();
+  const view = remember();
   if (!showRecent()) $("continue").hidden = true;
-  if (scope() === "text") return searchText(mySeq);
+  if (scope() === "text") return searchText(mySeq, background);
   $("empty").textContent = "没找到书籍";
   const [result, ongoing] = await Promise.all([
     api("catalog", { ...query, limit: 100, q: $("q").value, sort: $("sort").value }),
-    showRecent() ? api('continue-reading').catch(() => ({ items: [] })) : null,
-  ]);
+    showRecent() ? api('continue-reading').catch(() => background ? currentPage?.ongoing : null) : null,
+  ]).catch(error => {
+    if (mySeq === seq && !currentPage) {
+      $("list").replaceChildren();
+      $("count").textContent = "书库加载失败";
+    }
+    throw error;
+  });
   if (mySeq !== seq) return;
-  if (ongoing) continueReading(ongoing.items);
-  books = result.items;
-  lastPage = Math.max(1, Math.ceil(result.total / result.limit));
+  const lastPage = Math.max(1, Math.ceil(result.total / result.limit));
   if (query.page > lastPage) {
     query.page = lastPage;
     return load();
   }
+  showPage({ view, result, ongoing, lastPage }, background);
+}
+function showPage(page, background) {
+  currentPage = page;
+  const { result, ongoing, lastPage } = page;
+  if (showRecent()) continueReading(ongoing?.items || []);
+  books = result.items;
   $("count").textContent = result.total + " 本";
   $("pages").textContent = query.page + " / " + lastPage;
   $("pager").hidden = lastPage <= 1;
@@ -668,17 +704,16 @@ async function load() {
   $("next").disabled = query.page >= lastPage;
   $("filter").classList.toggle("active", !!query.filter);
   render();
-  restoreScroll();
+  if (!background) restoreScroll();
 }
-const update = () => Promise.all([load(), nav()]);
+const update = (background = false) => Promise.all([load(background), nav()]);
 function refresh() {
   if (shelfComposing() || document.activeElement?.id === 'authorQuery') {
     clearTimeout(scanTimer);
     scanTimer = setTimeout(refresh, 1800);
     return;
   }
-  resultScroll = $("results").scrollTop;
-  return update();
+  return update(true);
 }
 let delay;
 $("q").oncompositionstart = () => clearTimeout(delay);
@@ -710,7 +745,7 @@ function view(grid) {
   storeSet("catalog.grid", grid);
 }
 $("view").onclick = () => view(!$("results").classList.contains("grid"));
-view(localStorage.getItem("catalog.grid") !== "false");
+view(storeGet("catalog.grid") !== "false");
 $("select").onclick = () => choose(!choosing);
 $("checkPage").onclick = () => {
   for (const b of books) selection.add(b.id);
@@ -1346,14 +1381,63 @@ $("manage").onclick = manage;
 function language() {
   document.cookie =
     "opdshelf_lang=" +
-    (localStorage.getItem("reader.lang") || "zh") +
+    (storeGet("reader.lang") || "zh") +
     "; Path=/; Max-Age=31536000; SameSite=Lax";
+}
+// A large book can evict the entire page from WebKit's back/forward cache.
+// Keep at most one catalog response in this tab, never in desktop preferences.
+// Don't cache authenticated libraries, search passages, or conflict records.
+const returnKey = navKey + '.return';
+const catalogEntry = window.navigation?.currentEntry;
+function saveReturnView(e) {
+  if (root.dataset.login !== '0' || scope() !== 'catalog' || !currentPage || !currentNav ||
+      !e.destination.url?.startsWith(location.origin + '/read/')) return;
+  try {
+    const data = JSON.stringify({ entry: catalogEntry.key, time: Date.now(), page: currentPage, nav: currentNav });
+    if (data.length <= 512 * 1024) sessionStorage.setItem(returnKey, data);
+  } catch { /* Optional: storage may be disabled or full. */ }
+}
+function restoreReturnView() {
+  if (!catalogEntry) return false;
+  try {
+    const data = sessionStorage.getItem(returnKey);
+    sessionStorage.removeItem(returnKey);
+    if (!data || root.dataset.login !== '0' || scope() !== 'catalog' ||
+        performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return false;
+    const saved = JSON.parse(data);
+    if (saved.entry !== catalogEntry.key || !Number.isFinite(saved.time) || Date.now() - saved.time > 6 * 3600000 ||
+        saved.page.view !== storeGet(navKey)) return false;
+    showNav(saved.nav);
+    showPage(saved.page, false);
+    return true;
+  } catch { return false; }
+}
+// /admin uses no-referrer, so only the explicit marker identifies our entry
+// to the reader. No credentials, queries or book data go into history.
+if (catalogEntry) {
+  try {
+    window.navigation.updateCurrentEntry({ state: { opdshelf: 'catalog' } });
+    window.navigation.addEventListener('navigate', saveReturnView);
+  } catch { /* The ordinary reader link still works without history state. */ }
 }
 language();
 restore();
 setScope();
-update();
-window.addEventListener('pageshow', (e) => { if (e.persisted) refresh(); });
+const restored = restoreReturnView();
+if (!restored && scope() === 'catalog') {
+  // Direct visits and private libraries have no previous page to paint.
+  $('count').textContent = '正在加载…';
+  const card = el('div', 'book work-card');
+  card.inert = true;
+  card.append(el('div', 'thumb'));
+  for (let i = 0; i < 16; i++) $('list').append(card.cloneNode(true));
+}
+update(restored);
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted) return;
+  try { sessionStorage.removeItem(returnKey); } catch { }
+  refresh();
+});
 if (desktop)
   setInterval(() => {
     if (!$("dialog").open && !choosing && !document.hidden) {
