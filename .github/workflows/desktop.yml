@@ -2,7 +2,7 @@ name: Linux desktop build
 
 on:
   push:
-    branches: [main, beta]
+    branches: [main, beta, library-cn]
     paths:
       - "desktop/**"
       - "src/**"
