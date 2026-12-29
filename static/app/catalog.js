@@ -358,7 +358,17 @@ function workGroups(items) {
   }));
 }
 const recent = (book) =>
-  Math.max(0, ...book.files.map((file) => Number(file.last_read) || 0));
+  book.meta.status === "unread"
+    ? 0
+    : Math.max(0, ...book.files.map((file) => Number(file.last_read) || 0));
+function moreButton(book) {
+  const more = button("", () => detail(book), "icon-btn book-more");
+  more.title = "更多操作 · " + book.meta.title;
+  more.setAttribute("aria-label", more.title);
+  more.setAttribute("aria-haspopup", "dialog");
+  more.append(icon("ellipsis"));
+  return more;
+}
 function readLink(book, file, cls, text) {
   const link = Object.assign(el("a", cls, text), {
     href: "/read/" + file.id,
@@ -523,16 +533,7 @@ function render() {
         open.setAttribute("aria-expanded", String(isExpanded));
       }
       if (f) open.setAttribute("aria-label", open.title);
-      const more = button(
-        "",
-        () => detail(multiple ? b.versions[0] : b),
-        "icon-btn book-more",
-      );
-      more.title = "更多操作 · " + m.title;
-      more.setAttribute("aria-label", more.title);
-      more.setAttribute("aria-haspopup", "dialog");
-      more.append(icon("ellipsis"));
-      title.append(open, more);
+      title.append(open, moreButton(b.versions[0]));
       if (multiple) {
         const hint = el("small", "edition-hint", `${b.versions.length} 个译本`);
         title.append(hint);
@@ -549,12 +550,13 @@ function render() {
         "",
         (m.favorite ? "★  " : "") +
           (files.map((a) => a.format).join(" · ") || "文件缺失") +
-          (m.progress ? "  " + Math.round(m.progress * 100) + "%" : ""),
+          (m.status !== "unread" && m.progress ? "  " + Math.round(m.progress * 100) + "%" : ""),
       ),
     );
     card.append(cover, name, links);
     if (multiple && !choosing) {
       const editions = el("div", "edition-list");
+      editions.inert = !isExpanded;
       editions.setAttribute("aria-label", "选择译本");
       for (const version of [...b.versions].sort(
         (a, c) => recent(c) - recent(a),
@@ -587,6 +589,7 @@ function render() {
             localStorage.setItem("catalog.file:" + version.id, available[0].id);
           row.append(read);
         } else row.append(el("small", "", "文件缺失"));
+        row.append(moreButton(version));
         editions.append(row);
       }
       card.append(editions);
@@ -778,7 +781,7 @@ async function save(ids, patch, options = {}) {
   closeDialog();
   choose(false);
   await update();
-  notify("已保存", r.undo);
+  notify(patch.status === "unread" ? "已标为未读，保留上次阅读位置" : "已保存", r.undo);
 }
 function linkMissing(b, f) {
   const term = input("", "按新路径筛选"),
@@ -854,6 +857,12 @@ function detail(b) {
         .join(" · "),
     ),
   );
+  if (m.status !== "unread") {
+    body.append(row(
+      button("标为未读", () => save([b.id], { status: "unread" })),
+      el("small", "", "保留上次阅读位置、书签和笔记"),
+    ));
+  }
   for (const f of b.files) {
     const r = row();
     if (!desktop && f.source === "dav") {

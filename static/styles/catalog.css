@@ -290,7 +290,7 @@ header.line {
 #results .actions small { font-size: 11px; letter-spacing: .03em; }
 #results .thumb { padding: 0; }
 #results .work-card .book-open::after { z-index: 1; }
-#results .work-card .book-more, #results .edition-row { z-index: 2; }
+#results .work-card .book-more, #results .edition-list { z-index: 2; }
 #results.grid .book.selected { box-shadow: none; }
 #results.grid .book.selected .thumb { outline: 3px solid var(--orange); outline-offset: 3px; }
 #results .book.selected {
@@ -316,6 +316,9 @@ header.line {
   font-size: 11px;
 }
 #results .edition-list {
+  /* The transform creates a stacking context. Lift the list, not just its rows,
+     above the stretched work toggle so each edition's controls receive clicks. */
+  position: relative;
   flex: 0 0 100%;
   display: grid;
   gap: 8px;
@@ -330,13 +333,12 @@ header.line {
 }
 #results .work-card.expanded .edition-list {
   max-height: 700px;
+  overflow-y: auto;
   opacity: 1;
   transform: translateY(0);
   padding-top: 10px;
 }
 #results .edition-row {
-  position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -360,7 +362,9 @@ header.line {
 #results .edition-recent {
   color: var(--fg);
 }
-#results .edition-row .btn {
+#results.grid .edition-row { flex-wrap: wrap; gap: 6px; }
+#results.grid .edition-name { width: 100%; }
+#results .edition-row .btn, #results .edition-row .book-more {
   flex: 0 0 auto;
 }
 #results .check {

@@ -8,14 +8,42 @@ fn reading(s: &Service, d: &str) -> Value {
     json!({"current":s.app.progress.current(d),"annotations":s.app.annotations.list(d),"bookmarks":s.app.bookmarks.list(d)})
 }
 fn record(s: &Service, d: &str) -> Result<()> {
-    let data = reading(s, d);
-    s.db.run(|c|{
- let tx=c.transaction()?;if tx.query_row("SELECT data FROM reading WHERE doc=?",[d],|r|r.get::<_,Value>(0)).optional()?.as_ref()==Some(&data){return Ok(());}
- tx.execute("INSERT OR REPLACE INTO reading VALUES(?,?)",params![d,data])?;
- if s.mirror(){db::set(&tx,&format!("dirty:{d}"),&id())?;}
- if let Some(p)=data["current"]["percentage"].as_f64(){tx.execute("UPDATE books SET meta=json_set(meta,'$.progress',?1,'$.status',CASE WHEN status IN('unread','want','reading') THEN CASE WHEN ?1>=0.99 THEN 'finished' ELSE 'reading' END ELSE status END) WHERE id IN (SELECT book FROM files WHERE doc=?2)",params![p,d])?;}
- else{tx.execute("UPDATE books SET meta=meta WHERE id IN (SELECT book FROM files WHERE doc=?)",[d])?;}
- tx.commit()?;Ok(())})
+    s.db.run(|c| record_reading(c, d, &reading(s, d), s.mirror()))
+}
+
+fn record_reading(c: &mut Connection, d: &str, data: &Value, mirror: bool) -> Result<()> {
+    let tx = c.transaction()?;
+    let previous: Option<Value> = tx
+        .query_row("SELECT data FROM reading WHERE doc=?", [d], |r| r.get(0))
+        .optional()?;
+    if previous.as_ref() == Some(data) {
+        return Ok(());
+    }
+    tx.execute("INSERT OR REPLACE INTO reading VALUES(?,?)", params![d, data])?;
+    if mirror {
+        db::set(&tx, &format!("dirty:{d}"), &id())?;
+    }
+    // Syncing annotations or bookmarks must not undo a manual unread mark.
+    let current = &data["current"];
+    let moved = previous.as_ref().is_none_or(|old| old["current"] != *current);
+    if let Some(p) = current["percentage"].as_f64().filter(|_| moved) {
+        tx.execute(
+            "UPDATE books SET meta=CASE
+               WHEN status='unread' AND meta->>'unread_at' >= ?3 THEN meta
+               ELSE json_set(json_remove(meta,'$.unread_at'),'$.progress',?1,'$.status',
+                 CASE WHEN status IN ('unread','want','reading') THEN
+                     CASE WHEN ?1>=0.99 THEN 'finished' ELSE 'reading' END ELSE status END)
+             END WHERE id IN (SELECT book FROM files WHERE doc=?2)",
+            params![p, d, current["timestamp"].as_i64().unwrap_or(0)],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE books SET meta=meta WHERE id IN (SELECT book FROM files WHERE doc=?)",
+            [d],
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 fn merge(s: &Service, d: &str, data: &Value) -> Result<()> {
     if data["current"].is_object()
@@ -162,7 +190,11 @@ async fn cycle(s: &Service) -> Result<()> {
         let pending=s.db.run(|c|Ok(db::rows(c,"SELECT json_object('id',id,'book',book,'base',json(base),'patch',json(patch)) FROM outbox WHERE book NOT IN (SELECT book FROM files WHERE source='local') ORDER BY id LIMIT 1",[])?.pop()))?;
         let Some(p) = pending else { break };
         let book = string(&p, "book")?;
-        let reply = post(s, "edit", &json!({"ids":[book],"base":p["base"],"patch":p["patch"]})).await?;
+        // The timestamp travels with the queued status, not as an editable field.
+        let mut patch = p["patch"].clone();
+        let marked = patch.as_object_mut().context("patch")?.remove("unread_at");
+        let edit = json!({"ids":[book],"base":p["base"],"patch":patch,"unread_at":marked});
+        let reply = post(s, "edit", &edit).await?;
         s.db.run(|c| {
             let tx = c.transaction()?;
             for field in reply["conflicts"]
@@ -268,5 +300,49 @@ pub(super) async fn run(s: Service) {
         };
         let _ = s.db.run(|c| db::set(c, "scan", &msg));
         tokio::time::sleep(Duration::from_secs(number("SYNC_INTERVAL", 15).max(2))).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unread_survives_note_sync_and_old_positions_but_not_new_reading() -> Result<()> {
+        let mut c = Connection::open_in_memory()?;
+        c.execute_batch(include_str!("schema.sql"))?;
+        c.execute_batch(
+            r#"INSERT INTO books(id,meta) VALUES('b','{"title":"测试","status":"reading"}');
+               INSERT INTO files(id,book,path,source,stamp,size,modified,format,doc)
+               VALUES('f','b','a.pdf','server','s',1,0,'PDF','d');"#,
+        )?;
+        let mut data = json!({"current":{"timestamp":1,"percentage":0.42,"progress":"42"},
+                              "annotations":[{"id":"note"}],"bookmarks":[{"id":"bookmark"}]});
+        record_reading(&mut c, "d", &data, false)?;
+        let patch = json!({"ids":["b"],"patch":{"status":"unread"}});
+        let reply = db::edit(&mut c, &patch, true)?;
+        assert_eq!(db::continue_reading(&c)?["items"], json!([]));
+        let queued = db::rows(&c, "SELECT patch FROM outbox", [])?.pop().unwrap();
+        assert_eq!(queued["status"], "unread");
+        assert!(queued["unread_at"].as_i64().unwrap() > 0);
+        assert_eq!(db::rows(&c, "SELECT data FROM reading", [])?[0], data);
+        db::edit(&mut c, &json!({"undo":reply["undo"]}), true)?;
+        assert_eq!(db::continue_reading(&c)?["items"][0]["progress"], 0.42);
+
+        // An offline edit arrives after the user has already resumed reading.
+        let mut offline = patch.clone();
+        offline["unread_at"] = json!(20);
+        db::edit(&mut c, &offline, false)?;
+        data["bookmarks"] = json!([]);
+        record_reading(&mut c, "d", &data, false)?;
+        assert_eq!(db::page(&c, &json!({}))?["items"][0]["meta"]["status"], "unread");
+        // A new mirror gets the catalog before the saved position.
+        c.execute("DELETE FROM reading", [])?;
+        record_reading(&mut c, "d", &data, true)?;
+        assert_eq!(db::continue_reading(&c)?["items"], json!([]));
+        data["current"] = json!({"timestamp":21,"percentage":0.43,"progress":"43"});
+        record_reading(&mut c, "d", &data, true)?;
+        assert_eq!(db::continue_reading(&c)?["items"][0]["progress"], 0.43);
+        Ok(())
     }
 }

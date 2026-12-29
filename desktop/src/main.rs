@@ -1,5 +1,14 @@
-use std::{collections::BTreeMap, fs, path::PathBuf};
-use tauri::{ipc::CapabilityBuilder, Manager, Url, WebviewUrl, WebviewWindowBuilder};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::{Arc, Once},
+    time::Duration,
+};
+use tauri::{
+    ipc::CapabilityBuilder, webview::PageLoadEvent, window::Color, Manager, Theme, Url, WebviewUrl,
+    WebviewWindowBuilder,
+};
 
 // Each launch has its own loopback port (and thus its own localStorage).
 // Only carry UI settings across origins. Never copy session or book data.
@@ -100,21 +109,52 @@ fn main() {
                 .filter(valid_settings)
                 .unwrap_or_default();
             app.manage(Preferences(file));
+            let dark = match values.get("opdshelf:appearance").map(String::as_str) {
+                Some("dark") => Some(true),
+                Some("light") => Some(false),
+                _ => None,
+            };
             let prefs = serde_json::json!({"keys":KEYS,"values":values});
             let init = format!(
                 "if (window === window.top && location.origin === '{origin}' &&
                   (location.pathname === '/admin' || location.pathname.startsWith('/read/')))
                     window.__SHELF_DESKTOP__ = {prefs};"
             );
-            WebviewWindowBuilder::new(app, "shelf", WebviewUrl::External(format!("{origin}/admin").parse()?))
-                .data_directory(data.join("share/local.opdshelf.library"))
-                .decorations(false)
-                .initialization_script(init)
-                .on_navigation(move |url| allow_navigation(url, port))
-                .title("OPDShelf")
-                .inner_size(1180., 800.)
-                .min_inner_size(620., 480.)
-                .build()?;
+            // WebKit paints an empty white surface before the catalog loads. Keep
+            // the initial window hidden, but never re-show it on reader navigation.
+            let startup = Arc::new(Once::new());
+            let loaded = startup.clone();
+            let light_bg = Color(0xff, 0xfe, 0xfa, 255);
+            let dark_bg = Color(0x1a, 0x19, 0x17, 255);
+            let window =
+                WebviewWindowBuilder::new(app, "shelf", WebviewUrl::External(format!("{origin}/admin").parse()?))
+                    .visible(false)
+                    .background_color(if dark == Some(true) { dark_bg } else { light_bg })
+                    .on_page_load(move |window, event| {
+                        if matches!(event.event(), PageLoadEvent::Finished) && event.url().path() == "/admin" {
+                            loaded.call_once(|| {
+                                let _ = window.show();
+                            });
+                        }
+                    })
+                    .data_directory(data.join("share/local.opdshelf.library"))
+                    .decorations(false)
+                    .initialization_script(init)
+                    .on_navigation(move |url| allow_navigation(url, port))
+                    .title("OPDShelf")
+                    .inner_size(1180., 800.)
+                    .min_inner_size(620., 480.)
+                    .build()?;
+            if dark.is_none() && matches!(window.theme(), Ok(Theme::Dark)) {
+                window.set_background_color(Some(dark_bg))?;
+            }
+            // A failed navigation must not leave an invisible process running.
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                startup.call_once(|| {
+                    let _ = window.show();
+                });
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

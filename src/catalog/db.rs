@@ -174,9 +174,22 @@ pub fn edit(c: &mut Connection, v: &Value, mirror: bool) -> Result<Value> {
             changes.push((book, old, new));
         }
     }
-    for (book, old, new) in changes {
+    for (book, old, mut new) in changes {
         if old == new {
             continue;
+        }
+        if new["status"] != old["status"] {
+            // A fresh mirror can receive the saved position after the status.
+            // Keep the position for resume, but don't treat it as a new read.
+            if new["status"] == "unread" {
+                let time = now();
+                // A desktop can mark unread, resume reading, then reconnect.
+                // Compare progress against the edit time, not the upload time.
+                let marked = v["unread_at"].as_i64().filter(|t| (1..=time).contains(t));
+                new["unread_at"] = json!(marked.unwrap_or(time));
+            } else if let Some(meta) = new.as_object_mut() {
+                meta.remove("unread_at");
+            }
         }
         if mirror {
             let mut patch = json!({});
@@ -184,6 +197,9 @@ pub fn edit(c: &mut Connection, v: &Value, mirror: bool) -> Result<Value> {
                 if old[*k] != new[*k] {
                     patch[*k] = new[*k].clone();
                 }
+            }
+            if patch["status"] == "unread" {
+                patch["unread_at"] = new["unread_at"].clone();
             }
             tx.execute(
                 "INSERT INTO outbox(book,base,patch) VALUES(?,?,?)",
