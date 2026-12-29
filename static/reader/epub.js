@@ -33,15 +33,26 @@
   // Archive.request guesses by extension. Dotless XHTML otherwise arrives
   // as a string and has no documentElement, including in locations and search.
   function contentTypes(book) {
-    if (!book.archive) return;
+    const archive = book.archive;
+    if (!archive) return;
     const types = new Map();
     for (const item of Object.values(book.packaging.manifest)) {
       if (item.type === 'application/xhtml+xml' || item.type === 'text/html') {
         types.set(book.resolve(item.href), item.type === 'text/html' ? 'html' : 'xhtml');
       }
     }
-    const request = book.archive.request.bind(book.archive);
-    book.archive.request = (url, type) => request(url, type || types.get(url));
+    const request = archive.request.bind(archive);
+    archive.request = (url, type) => request(url, type || types.get(url));
+
+    // Malformed XHTML can produce a partial document with a parsererror node.
+    // Reparse the original text before rendering, search or locations use it.
+    if (typeof archive.handleResponse !== 'function') return;
+    const parse = archive.handleResponse.bind(archive);
+    archive.handleResponse = (source, type) => {
+      const doc = parse(source, type);
+      if (type === 'xhtml' && doc.querySelector('parsererror')) return parse(source, 'html');
+      return doc;
+    };
   }
 
   // Locations.generate unloads the shared section while the renderer or the
