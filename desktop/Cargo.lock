@@ -2734,7 +2734,9 @@ name = "opdshelf-desktop"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "gtk",
  "opdshelf",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

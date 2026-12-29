@@ -1,5 +1,6 @@
 //! Indexed single-user library. No background snapshots or whole-catalog responses.
 mod assets;
+mod cards;
 mod db;
 mod fulltext;
 mod github;
@@ -70,6 +71,7 @@ struct Service {
     scan: Arc<Mutex<()>>,
     cache: Arc<Mutex<()>>,
     cover: Arc<Mutex<()>>,
+    cards: Arc<cards::Cards>,
     publish: Arc<Mutex<()>>,
     github: Arc<github::Importer>,
     upstream: Option<String>,
@@ -164,6 +166,7 @@ pub fn router(config: Config) -> Result<Router> {
     app.index = Some(db.clone());
     app.library.bound_cache();
     let s = Service {
+        cards: Arc::new(cards::Cards::new(&app.config.data_dir)),
         app: app.clone(),
         db,
         dav: storage::Dav::from_env()?,

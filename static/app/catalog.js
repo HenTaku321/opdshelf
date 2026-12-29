@@ -389,12 +389,29 @@ function sizeCover(img) {
   const url = img.dataset.thumb + '?v=2&w=' + w + '&h=' + h;
   if (img.getAttribute('src') !== url) img.src = url;
 }
+// Native lazy loading may fetch several screens at once. Only size and request
+// visible cards and the next row, including after restoring the scroll offset.
+const nearbyCovers = typeof IntersectionObserver === 'undefined' ? null :
+  new IntersectionObserver(entries => {
+    const view = $('results').getBoundingClientRect();
+    for (const { target, isIntersecting, boundingClientRect: box } of entries) {
+      if (!isIntersecting || !target.isConnected) continue;
+      target.fetchPriority = box.bottom > view.top && box.top < view.bottom ? 'high' : 'low';
+      sizeCover(target);
+      nearbyCovers.unobserve(target);
+    }
+  }, { root: $('results'), rootMargin: '200px 0px' });
+function watchCovers() {
+  nearbyCovers?.disconnect();
+  for (const img of $('results').querySelectorAll('img[data-thumb]')) {
+    if (nearbyCovers) nearbyCovers.observe(img);
+    else sizeCover(img);
+  }
+}
 let resizeCovers;
 function scheduleCovers() {
   clearTimeout(resizeCovers);
-  resizeCovers = setTimeout(() => {
-    document.querySelectorAll('#results img[data-thumb]').forEach(sizeCover);
-  }, 150);
+  resizeCovers = setTimeout(watchCovers, 150);
 }
 new ResizeObserver(scheduleCovers).observe($('results'));
 window.addEventListener('resize', scheduleCovers);
@@ -407,7 +424,7 @@ function bookCover(meta, embedded) {
   };
   if (meta.cover_url || embedded) {
     const img = Object.assign(el('img'), {
-      loading: 'lazy', alt: '', referrerPolicy: 'no-referrer',
+      loading: 'lazy', decoding: 'async', alt: '', referrerPolicy: 'no-referrer',
       onerror: () => {
         if (!embedded || !meta.cover_url) return fallback();
         img.onerror = fallback;
@@ -599,7 +616,7 @@ function render() {
     else list.append(card);
   }
   while (list.childElementCount > index) list.lastElementChild.remove();
-  $('results').querySelectorAll('img[data-thumb]').forEach(sizeCover);
+  watchCovers();
 }
 function searchHint() {
   const text = scope() === 'text';

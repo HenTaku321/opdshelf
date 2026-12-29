@@ -7,6 +7,9 @@ tauri="2"
 opdshelf={path=".."}
 axum="0.8"
 serde_json="1"
+serde={version="1",features=["derive"]}
 tokio={version="1",features=["full"]}
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk="0.19"
 [build-dependencies]
 tauri-build="2"

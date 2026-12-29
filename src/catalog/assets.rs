@@ -128,17 +128,25 @@ async fn artwork(s: &Service, key: &str) -> Result<Option<Vec<u8>>> {
     if s.mirror() {
         if let Ok(bytes) = remote_thumb(s, &format!("art-{key}")).await {
             if format!("{:x}", Sha256::digest(&bytes)) == key {
-                if let Err(err) = crate::store::write_atomic(&path, &bytes) {
-                    tracing::debug!("cannot cache artwork: {err}");
-                }
-                return Ok(Some(bytes));
+                return save_master(path, bytes).await.map(Some);
             }
         }
     }
     Ok(None)
 }
 
+async fn save_master(path: std::path::PathBuf, bytes: Vec<u8>) -> Result<Vec<u8>> {
+    Ok(tokio::task::spawn_blocking(move || {
+        if let Err(err) = crate::store::write_atomic(&path, &bytes) {
+            tracing::debug!("cannot cache thumbnail: {err}");
+        }
+        bytes
+    })
+    .await?)
+}
+
 async fn remote_thumb(s: &Service, fid: &str) -> Result<Vec<u8>> {
+    let _permit = s.cards.downloads.acquire().await?;
     let response = s
         .remote("GET", &format!("thumb/{fid}?master=2"))?
         .timeout(Duration::from_secs(8))
@@ -177,14 +185,13 @@ pub(super) async fn thumb(
     Path(path): Path<String>,
     Query(query): Query<ThumbQuery>,
 ) -> Api<Response> {
-    let _guard = s.cover.lock().await;
     let art = artwork_key(&path);
-    let source = match art {
-        Some(key) => artwork(&s, key).await?,
-        None => embedded(&s, &find(&s, &path)?).await?,
-    };
-    let Some(bytes) = source else {
-        return Ok(StatusCode::NOT_FOUND.into_response());
+    // Resolve the current, present file even on a cache hit. File IDs change
+    // on replacement; artwork URLs already contain their content digest.
+    let file = if art.is_none() { find(&s, &path)? } else { Value::Null };
+    let id = match art {
+        Some(_) => path.clone(),
+        None => format!("{}:{}", string(&file, "id")?, string(&file, "stamp")?),
     };
     // Keep the digest-addressed artwork and the mirror's source byte-exact.
     let size = query.w.zip(query.h);
@@ -194,16 +201,56 @@ pub(super) async fn thumb(
         Some((w, h)) => format!("{w}x{h}"),
         None => "thumb".to_string(),
     };
-    let etag = format!(r#""{:x}-{}-{variant}""#, Sha256::digest(&bytes), covers::CARD_CACHE);
-    if headers.get("if-none-match").is_some_and(|v| v == etag.as_str()) {
-        return Ok((StatusCode::NOT_MODIFIED, [("etag", etag)]).into_response());
+    let _guard = s.cards.lock(&id).await;
+    let mut cacheable = !original
+        && size.is_none_or(|(w, h)| (1..=covers::CARD_WIDTH).contains(&w) && (1..=covers::CARD_HEIGHT).contains(&h));
+    let key = format!("{}:{variant}:{id}", covers::CARD_CACHE);
+    if cacheable {
+        if let Some((etag, bytes)) = s.cards.get(&key).await {
+            return Ok(jpeg_response(&headers, etag, bytes));
+        }
     }
-    let bytes = if original {
-        bytes
+    let _load = s.cards.loads.acquire().await?;
+    let source = if let Some(key) = art {
+        artwork(&s, key).await?
     } else {
-        tokio::task::spawn_blocking(move || covers::card_jpeg(&bytes, size).unwrap_or(bytes)).await?
+        embedded(&s, &file, &id).await?
     };
-    Ok((
+    let bytes = match source {
+        Some(bytes) => bytes,
+        None if art.is_none() && file["source"] != "local" => {
+            // Do not persist a v1 offline fallback over a future v2 download.
+            cacheable = false;
+            let Ok(bytes) = tokio::fs::read(storage::thumb_path(&s, &file)?).await else {
+                return Ok(StatusCode::NOT_FOUND.into_response());
+            };
+            bytes
+        }
+        None => return Ok(StatusCode::NOT_FOUND.into_response()),
+    };
+    let etag = format!(r#""{:x}-{}-{variant}""#, Sha256::digest(&bytes), covers::CARD_CACHE);
+    if original || headers.get("if-none-match").is_some_and(|v| v == etag.as_str()) {
+        return Ok(jpeg_response(&headers, etag, bytes));
+    }
+    let cards = s.cards.clone();
+    let permit = cards.resize.clone().acquire_owned().await?;
+    let response = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let output = covers::card_jpeg(&bytes, size).unwrap_or(bytes);
+        if cacheable && output.len() <= MAX_THUMB_BYTES {
+            cards.put(&key, &etag, &output);
+        }
+        jpeg_response(&headers, etag, output)
+    })
+    .await?;
+    Ok(response)
+}
+
+fn jpeg_response(headers: &HeaderMap, etag: String, bytes: Vec<u8>) -> Response {
+    if headers.get("if-none-match").is_some_and(|v| v == etag.as_str()) {
+        return (StatusCode::NOT_MODIFIED, [("etag", etag)]).into_response();
+    }
+    (
         [
             ("content-type", "image/jpeg"),
             ("cache-control", "private, max-age=86400"),
@@ -211,17 +258,33 @@ pub(super) async fn thumb(
         ],
         bytes,
     )
-        .into_response())
+        .into_response()
 }
 
-async fn embedded(s: &Service, f: &Value) -> Result<Option<Vec<u8>>> {
+async fn embedded(s: &Service, f: &Value, id: &str) -> Result<Option<Vec<u8>>> {
     let store = s.app.library.store().clone();
     if f["source"] == "local" {
+        // The old path-based thumbnail key needs the EPUB's internal cover
+        // name. A file-identity hit avoids reopening the archive altogether.
+        let key = format!("{}:master:{id}", covers::CARD_CACHE);
+        if let Some((_, bytes)) = s.cards.get(&key).await {
+            return Ok(Some(bytes));
+        }
+        let guard = s.cover.clone().lock_owned().await;
         let file = storage::materialize(s, f, false).await?;
         let Some(book) = s.app.library.book(string(f, "path")?).await else {
             return Ok(None);
         };
-        return Ok(tokio::task::spawn_blocking(move || covers::catalog_thumbnail(&store, &book, &file)).await?);
+        let cards = s.cards.clone();
+        return Ok(tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            let bytes = covers::catalog_thumbnail(&store, &book, &file)?;
+            if bytes.len() <= MAX_THUMB_BYTES {
+                cards.put(&key, "", &bytes);
+            }
+            Some(bytes)
+        })
+        .await?);
     }
 
     let old = storage::thumb_path(s, f)?;
@@ -232,8 +295,10 @@ async fn embedded(s: &Service, f: &Value) -> Result<Option<Vec<u8>>> {
     // Use a pinned file offline, but never download a book to draw a card.
     let file = storage::cached(s, f)?;
     let mut source = None;
-    if file.is_file() {
+    if tokio::fs::metadata(&file).await.is_ok_and(|m| m.is_file()) {
+        let guard = s.cover.clone().lock_owned().await;
         source = tokio::task::spawn_blocking(move || {
+            let _guard = guard;
             let cover = crate::metadata::read_metadata(&file).cover?;
             covers::catalog_render(&store, &file, &cover)
         })
@@ -243,13 +308,9 @@ async fn embedded(s: &Service, f: &Value) -> Result<Option<Vec<u8>>> {
         source = remote_thumb(s, string(f, "id")?).await.ok();
     }
     if let Some(bytes) = source {
-        if let Err(err) = crate::store::write_atomic(&cache, &bytes) {
-            tracing::debug!("cannot cache thumbnail: {err}");
-        }
-        return Ok(Some(bytes));
+        return save_master(cache, bytes).await.map(Some);
     }
-    // A disconnected mirror or WebDAV-only book may have only a v1 thumbnail.
-    Ok(tokio::fs::read(old).await.ok())
+    Ok(None)
 }
 
 pub(super) async fn feed(

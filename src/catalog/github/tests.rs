@@ -13,6 +13,7 @@ fn service(tmp: &TempDir) -> Result<Service> {
     fs::create_dir_all(&cfg.books_dir)?;
     let db = Db::open(&cfg.data_dir)?;
     Ok(Service {
+        cards: Arc::new(cards::Cards::new(&cfg.data_dir)),
         app: web::make_state(cfg, true),
         db,
         dav: None,

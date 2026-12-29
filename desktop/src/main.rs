@@ -1,3 +1,4 @@
+mod geometry;
 use std::{
     collections::BTreeMap,
     fs,
@@ -126,6 +127,8 @@ fn main() {
             let loaded = startup.clone();
             let light_bg = Color(0xff, 0xfe, 0xfa, 255);
             let dark_bg = Color(0x1a, 0x19, 0x17, 255);
+            let window_file = data.join("window.json");
+            let geometry = geometry::Geometry::read(&window_file);
             let window =
                 WebviewWindowBuilder::new(app, "shelf", WebviewUrl::External(format!("{origin}/admin").parse()?))
                     .visible(false)
@@ -142,9 +145,13 @@ fn main() {
                     .initialization_script(init)
                     .on_navigation(move |url| allow_navigation(url, port))
                     .title("OPDShelf")
-                    .inner_size(1180., 800.)
+                    .inner_size(geometry.width.into(), geometry.height.into())
+                    .maximized(geometry.maximized)
+                    .fullscreen(geometry.fullscreen)
                     .min_inner_size(620., 480.)
                     .build()?;
+            #[cfg(target_os = "linux")]
+            geometry.track(&window, window_file)?;
             if dark.is_none() && matches!(window.theme(), Ok(Theme::Dark)) {
                 window.set_background_color(Some(dark_bg))?;
             }
