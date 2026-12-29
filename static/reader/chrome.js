@@ -8,28 +8,29 @@
   let reader, timer;
   const layers = '.typo-panel:not([hidden]), .notes-panel:not([hidden]), .sel-bar:not([hidden]), dialog[open]';
   const controls = '.reader-bar, .reader-foot';
+  const tocOpen = () => document.getElementById('toc')?.hidden === false;
+  const keepBars = () => pinned || tocOpen();
   const interacting = () => shelfComposing() || !!reader.querySelector(layers) ||
     reader.querySelector('.reader-bar:hover, .reader-foot:hover, .reader-bar :focus-visible, .reader-foot :focus-visible') ||
-    (!wide.matches && reader.querySelector('.toc:not([hidden])')) ||
     window.getSelection()?.isCollapsed === false || [...reader.querySelectorAll('iframe')].some(frame => {
       try { return frame.contentWindow.getSelection()?.isCollapsed === false; } catch { return false; }
     });
   function hide() {
     clearTimeout(timer);
-    if (pinned) return;
+    if (keepBars()) return;
     if (interacting()) { timer = setTimeout(hide, 1200); return; }
     reader.classList.remove('bars-visible');
   }
   function show() {
     reader.classList.add('bars-visible');
     clearTimeout(timer);
-    if (!pinned) timer = setTimeout(hide, 2800);
+    if (!keepBars()) timer = setTimeout(hide, 2800);
   }
   function keydown(e) {
     if (shelfComposing(e)) return;
     if (e.key === 'Tab') show();
     if (e.key === 'Escape' && !reader.querySelector(layers)) {
-      if (!wide.matches && reader.querySelector('.toc:not([hidden])')) {
+      if (!wide.matches && tocOpen()) {
         const button = document.getElementById('tocBtn');
         button.click();
         button.focus();
@@ -43,8 +44,12 @@
     const button = document.getElementById('tocBtn');
     const onePanel = matchMedia('(max-width: 1020px)');
     function set(open) {
+      const wasOpen = !toc.hidden;
       toc.hidden = !open;
       button.setAttribute('aria-pressed', open);
+      // Hold the bars while open and restart auto-hide on close. EPUB may
+      // restore its sidebar before DOMContentLoaded initializes the reader.
+      if (reader && open !== wasOpen) show();
       if (resize) requestAnimationFrame(resize);
     }
     function restore() {
@@ -77,7 +82,7 @@
     doc.addEventListener('click', e => {
       const start = down;
       down = null;
-      if (pinned || !start || e.defaultPrevented || e.detail > 1 || !doc.getSelection()?.isCollapsed ||
+      if (keepBars() || !start || e.defaultPrevented || e.detail > 1 || !doc.getSelection()?.isCollapsed ||
           Math.hypot(e.clientX - start.x, e.clientY - start.y) > 7 ||
           e.target.closest('a, button, label, input, select, textarea, [contenteditable], [role=button], .notes-panel, .sel-bar') ||
           (!frame && !e.target.closest('.stage'))) return;
@@ -126,7 +131,7 @@
     }, { passive: true });
     document.addEventListener('focusin', e => { if (e.target.closest(controls)) show(); });
     document.addEventListener('readerpanel', show);
-    if (pinned) show();
+    if (keepBars()) show();
     reader.classList.add('immersive');
   });
 })();
