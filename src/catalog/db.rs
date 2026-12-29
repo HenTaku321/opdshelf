@@ -221,11 +221,14 @@ pub fn edit(c: &mut Connection, v: &Value, mirror: bool) -> Result<Value> {
 }
 
 // Only fixed expressions may become SQL. User input always goes into bound parameters.
-fn rule(v: &Value, args: &mut Vec<rusqlite::types::Value>, depth: usize) -> Result<String> {
+fn rule(v: &Value, args: &mut Vec<rusqlite::types::Value>, depth: usize, schema: &'static str) -> Result<String> {
     ensure!(depth < 8 && args.len() < 100, "筛选条件过多");
     if let Some(a) = v["rules"].as_array() {
         ensure!(!a.is_empty() && a.len() <= 32, "无效规则组");
-        let parts = a.iter().map(|x| rule(x, args, depth + 1)).collect::<Result<Vec<_>>>()?;
+        let parts = a
+            .iter()
+            .map(|x| rule(x, args, depth + 1, schema))
+            .collect::<Result<Vec<_>>>()?;
         return Ok(match string(v, "op")? {
             "and" => format!("({})", parts.join(" AND ")),
             "or" => format!("({})", parts.join(" OR ")),
@@ -270,16 +273,43 @@ fn rule(v: &Value, args: &mut Vec<rusqlite::types::Value>, depth: usize) -> Resu
             clause("value")
         ),
         "format" | "size" | "health" | "modified" | "path" | "source" | "present" | "pinned" => format!(
-            "EXISTS(SELECT 1 FROM files f WHERE f.book=b.id {} AND {})",
+            "EXISTS(SELECT 1 FROM {schema}.files f WHERE f.book=b.id {} AND {})",
             if k == "present" { "" } else { "AND f.present=1" },
             clause(&format!("f.{k}"))
         ),
-        "folder" if cmp=="=" => "EXISTS(SELECT 1 FROM files f WHERE f.book=b.id AND f.present AND coalesce(nullif(rtrim(f.path,replace(f.path,'/','')),''),'./')=?)".into(),
+        "folder" if cmp=="=" => format!("EXISTS(SELECT 1 FROM {schema}.files f WHERE f.book=b.id AND f.present AND coalesce(nullif(rtrim(f.path,replace(f.path,'/','')),''),'./')=?)"),
         "added" | "status" | "title" | "id" => clause(&format!("b.{k}")),
         "rating" | "progress" | "favorite" => clause(&format!("coalesce(b.meta->>'{k}',0)")),
         _ if FIELDS.contains(&k) => clause(&format!("b.meta->>'{k}'")),
         _ => bail!("未知筛选字段"),
     })
+}
+// The text index attaches the catalog as lib. Both searches must give the
+// same meaning to a rule (including multi-format books and smart shelves).
+pub(super) fn book_conditions(
+    c: &Connection,
+    q: &Value,
+    args: &mut Vec<rusqlite::types::Value>,
+    schema: &'static str,
+) -> Result<Vec<String>> {
+    let mut conditions = vec![];
+    if !q["filter"].is_null() {
+        conditions.push(rule(&q["filter"], args, 0, schema)?);
+    }
+    if let Some(s) = q["shelf"].as_str() {
+        let filter: Option<String> = c
+            .query_row(&format!("SELECT rule FROM {schema}.shelves WHERE name=?"), [s], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .flatten();
+        let f = match filter {
+            Some(t) => serde_json::from_str(&t)?,
+            None => json!({"field":"shelves","value":s}),
+        };
+        conditions.push(rule(&f, args, 0, schema)?);
+    }
+    Ok(conditions)
 }
 pub fn page(c: &Connection, q: &Value) -> Result<Value> {
     let mut args = vec![];
@@ -300,20 +330,7 @@ pub fn page(c: &Connection, q: &Value) -> Result<Value> {
             args.extend([rusqlite::types::Value::Text(t.into()), t.to_string().into()]);
         }
     }
-    if !q["filter"].is_null() {
-        conditions.push(rule(&q["filter"], &mut args, 0)?);
-    }
-    if let Some(s) = q["shelf"].as_str() {
-        let filter: Option<String> = c
-            .query_row("SELECT rule FROM shelves WHERE name=?", [s], |r| r.get(0))
-            .optional()?
-            .flatten();
-        let f = match filter {
-            Some(t) => serde_json::from_str(&t)?,
-            None => json!({"field":"shelves","value":s}),
-        };
-        conditions.push(rule(&f, &mut args, 0)?);
-    }
+    conditions.extend(book_conditions(c, q, &mut args, "main")?);
     if q["missing"] == true {
         conditions.push("NOT EXISTS(SELECT 1 FROM files WHERE book=b.id AND present=1)".into());
     }
@@ -393,7 +410,7 @@ pub fn shelf(c: &Connection, v: &Value) -> Result<Value> {
     let filter = if v["rule"].is_null() {
         None
     } else {
-        rule(&v["rule"], &mut vec![], 0)?;
+        rule(&v["rule"], &mut vec![], 0, "main")?;
         Some(v["rule"].to_string())
     };
     if v["delete"] == true {

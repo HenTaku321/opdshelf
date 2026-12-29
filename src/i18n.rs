@@ -1037,6 +1037,19 @@ mod tests {
         assert_eq!(Lang::Es.message("Removed 3 entries"), "Quitadas 3 entradas");
     }
 
+    #[test]
+    fn highlights_and_notes_have_chinese_translations() {
+        for source in [
+            include_str!("../static/app/notes.js"),
+            include_str!("../views/highlights.hbs"),
+        ] {
+            for key in texts(source) {
+                assert!(chinese().contains_key(key.as_str()), "未翻译：{key}");
+            }
+        }
+        assert_eq!(Lang::Zh.text("No highlights yet"), "还没有划线或笔记");
+    }
+
     /// Every text used by the templates and scripts has its Spanish version.
     #[test]
     fn every_text_is_translated() {

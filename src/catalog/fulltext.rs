@@ -4,6 +4,7 @@ use super::*;
 use html5ever::tokenizer::{
     BufferQueue, CharacterTokens, StartTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer,
 };
+use rusqlite::params_from_iter;
 use std::{
     cell::{Cell, RefCell},
     fs::File,
@@ -250,15 +251,36 @@ pub(super) fn search(dir: &Path, v: &Value) -> Result<Value> {
     let q = v["q"].as_str().unwrap_or("").trim();
     ensure!(q.chars().count() <= 96, "搜索词请限制在 96 字以内");
     let after = v["after"].as_i64().unwrap_or(0).max(0);
-    let mut counts:Value=c.query_row(&format!("SELECT json_object('total',count(*),'ready',count(*) FILTER(WHERE i.state='ok'),'failed',count(*) FILTER(WHERE i.state='failed')) FROM lib.files f LEFT JOIN indexed i ON {CURRENT} WHERE {ELIGIBLE}"),[],|r|r.get(0))?;
+    let mut args = vec![];
+    let filters = db::book_conditions(&c, v, &mut args, "lib")?;
+    // Evaluate JSON rules once per book, not for every matching passage.
+    // Scope both the indexing counters and the cursor to the same set.
+    let mut eligible = ELIGIBLE.to_owned();
+    if !filters.is_empty() {
+        eligible.push_str(&format!(
+            " AND f.book IN (SELECT b.id FROM lib.books b WHERE {})",
+            filters.join(" AND ")
+        ));
+    }
+    let mut counts: Value = c.query_row(
+        &format!(
+            "SELECT json_object('total',count(*),'ready',count(*) FILTER(WHERE i.state='ok'),
+            'failed',count(*) FILTER(WHERE i.state='failed'))
+            FROM lib.files f LEFT JOIN indexed i ON {CURRENT} WHERE {eligible}"
+        ),
+        params_from_iter(&args),
+        |r| r.get(0),
+    )?;
     let mut items = vec![];
     if q.chars().any(char::is_alphanumeric) {
         let expr = format!("\"{}\"", segment(q).replace('"', "\"\""));
-        let sql=format!("SELECT passages.rowid,f.id,b.title,b.meta->'authors',section,snippet(passages,0,char(1),char(2),'…',45)
+        let sql = format!("SELECT passages.rowid,f.id,b.title,b.meta->'authors',section,snippet(passages,0,char(1),char(2),'…',45)
             FROM passages JOIN lib.files f ON f.id=passages.fid JOIN indexed i ON {CURRENT} JOIN lib.books b ON b.id=f.book
-            WHERE passages MATCH ? AND passages.rowid>? AND {ELIGIBLE} ORDER BY passages.rowid LIMIT 41");
+            WHERE {eligible} AND i.state='ok' AND passages MATCH ? AND passages.rowid>?
+            ORDER BY passages.rowid LIMIT 41");
+        args.extend([expr.into(), after.into()]);
         let mut stmt = c.prepare(&sql)?;
-        let mut rows = stmt.query(params![expr, after])?;
+        let mut rows = stmt.query(params_from_iter(&args))?;
         let mut cursor = after;
         while let Some(row) = rows.next()? {
             if items.len() == 40 {
@@ -281,6 +303,70 @@ pub(super) fn search(dir: &Path, v: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filter_books_before_paginating_passages() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = Db::open(dir.path())?;
+        db.run(|c| {
+            c.execute_batch(
+                r#"
+                INSERT INTO books(id,meta) VALUES
+                ('a','{"title":"尼采研究","authors":["他人"]}'),
+                ('b','{"title":"文选","authors":["合著者","弗里德里希·尼采"],"language":"zh-CN","shelves":["文学"]}'),
+                ('c','{"title":"书信","authors":["尼采"],"language":"de"}');
+                INSERT INTO files(id,book,path,source,stamp,size,modified,format) VALUES
+                ('1','a','1.epub','local','x',1,0,'EPUB'),
+                ('2','b','2.epub','local','x',1,0,'EPUB'),
+                ('3','c','3.epub','local','x',1,0,'EPUB');
+                INSERT INTO shelves VALUES('中文选集','{"op":"and","rules":[
+                    {"field":"language","op":"primary","value":"zh"},
+                    {"field":"format","value":"EPUB"}]}');"#,
+            )?;
+            Ok(())
+        })?;
+        let mut c = open(dir.path())?;
+        init(&c)?;
+        let tx = c.transaction()?;
+        for (fid, first, last) in [("1", 1, 45), ("2", 46, 86), ("3", 87, 87)] {
+            tx.execute(
+                "INSERT INTO indexed VALUES(?,'x',1,?,?,'ok')",
+                params![fid, first, last],
+            )?;
+            for section in first..=last {
+                tx.execute(
+                    "INSERT INTO passages(rowid,body,fid,section) VALUES(?1,?2,?3,?1)",
+                    params![section, segment("谈贝多芬"), fid],
+                )?;
+            }
+        }
+        tx.commit()?;
+        let find = |v: &Value| search(dir.path(), v);
+        let mut q = json!({"q":"贝多芬","filter":{"field":"authors","op":"contains","value":"尼采"}});
+        assert_eq!(find(&q)?["total"], 2);
+        q["shelf"] = json!("中文选集");
+        let page = find(&q)?;
+        assert_eq!(page["ready"], 1);
+        assert_eq!(page["items"].as_array().unwrap().len(), 40);
+        assert_eq!(page["items"][0]["section"], 46);
+        q["after"] = page["next"].clone();
+        let last = find(&q)?;
+        assert_eq!(last["items"].as_array().unwrap().len(), 1);
+        assert_eq!(last["items"][0]["section"], 86);
+        assert!(last["next"].is_null());
+        q["shelf"] = json!("文学");
+        assert_eq!(find(&q)?, last);
+        assert_eq!(find(&json!({"q":"贝多芬"}))?["items"][0]["file"], "1");
+        assert!(find(&json!({"q":"","filter":{"field":"unknown","value":"x"}})).is_err());
+        db.run(|c| {
+            c.execute("UPDATE files SET stamp='new' WHERE id='2'", [])?;
+            Ok(())
+        })?;
+        let stale = find(&q)?;
+        assert_eq!(stale["ready"], 0);
+        assert_eq!(stale["items"], json!([]));
+        Ok(())
+    }
+
     #[test]
     fn search_body_and_expire() {
         let dir = tempfile::tempdir().unwrap();

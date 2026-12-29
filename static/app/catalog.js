@@ -48,9 +48,32 @@ let books = [],
   timer;
 const expandedWorks = new Set();
 const navKey = "catalog.navigation.v2";
+const shortcuts = {
+  reading: ["在读", "book-open-reader"],
+  all: ["全部书籍", "book", {}],
+  favorite: ["收藏", "star", { filter: { field: "favorite", value: true } }],
+  want: ["想读", "bookmark"],
+  finished: ["已读完", "circle-check"],
+  unread: ["未读", "book-open"],
+  paused: ["暂停", "pause"],
+  abandoned: ["弃读", "ban"],
+  zh: ["中文书", "language", { filter: { field: "language", op: "primary", value: "zh" } }],
+  en: ["英文书", "language", { filter: { field: "language", op: "primary", value: "en" } }],
+};
+const navLabels = {
+  ...Object.fromEntries(Object.entries(shortcuts).map(([k, [name]]) => [k, name])),
+  authors: "按作者", shelves: "我的书架", tags: "标签",
+};
+const navParams = key => shortcuts[key][2] || { filter: { field: "status", value: key } };
+const startPage = () => Object.hasOwn(shortcuts, storeGet("catalog.start")) ? storeGet("catalog.start") : "reading";
+function navOrder() {
+  const saved = (storeGet("catalog.order") || "").split(",");
+  return [...new Set([...saved, ...Object.keys(navLabels)])].filter(k => Object.hasOwn(navLabels, k));
+}
 const scope = () => $("scope").querySelector('input:checked').value;
 let navSeq = 0;
-let navScroll = Number(storeGet(navKey + ".scroll")) || 0;
+let navScroll = 0;
+let textFilter, textShelf;
 let textAfter = [0], nextHit = null, catalogHeading = '全部书籍';
 let resultScroll = 0;
 let currentPage, currentNav;
@@ -58,36 +81,49 @@ let scanTimer, indexTimer;
 function remember() {
   const view = JSON.stringify({
     query, heading: catalogHeading, sort: $("sort").value,
-    q: $("q").value, scope: scope(),
+    q: $("q").value, scope: scope(), textFilter, textShelf, textAuthor: $("textAuthor").value,
     cursors: scope() === "text" ? textAfter.slice(0, query.page) : undefined,
   });
-  storeSet(navKey, view);
+  try { sessionStorage.setItem(navKey, view); } catch { }
   return view;
 }
 function restore() {
+  const sort = storeGet("catalog.sort");
+  if ([...$("sort").options].some(o => o.value === sort)) $("sort").value = sort;
+  // View state belongs to this tab, not to future launches or other tabs.
   try {
-    const saved = JSON.parse(storeGet(navKey));
+    const saved = JSON.parse(sessionStorage.getItem(navKey));
     if (saved && Number.isSafeInteger(saved.query?.page) && saved.query.page > 0) {
+      navScroll = Number(sessionStorage.getItem(navKey + '.scroll')) || 0;
+      resultScroll = Number(sessionStorage.getItem(navKey + '.results')) || 0;
       for (const key of ["page", "filter", "shelf", "missing"])
         if (Object.hasOwn(saved.query, key)) query[key] = saved.query[key];
       catalogHeading = saved.heading || "全部书籍";
       $("q").value = saved.q || "";
+      textFilter = saved.textFilter;
+      textShelf = saved.textShelf;
+      $("textAuthor").value = saved.textAuthor || "";
       if (saved.scope === 'text') {
         $("scope").querySelector('[value=text]').checked = true;
         if (Array.isArray(saved.cursors) && saved.cursors.length >= query.page && saved.cursors.every(Number.isSafeInteger)) textAfter = saved.cursors;
         else query.page = 1;
       }
       if ([...$("sort").options].some(o => o.value === saved.sort)) $("sort").value = saved.sort;
+      return;
     }
-  } catch { localStorage.removeItem(navKey); }
+  } catch { /* Fall back to the configured home. */ }
+  const home = startPage();
+  catalogHeading = navLabels[home];
+  Object.assign(query, navParams(home));
 }
 $("nav").onscroll = () => {
   navScroll = $("nav").scrollTop;
-  storeSet(navKey + ".scroll", String(navScroll));
 };
-try { resultScroll = Number(sessionStorage.getItem(navKey + '.results')) || 0; } catch { }
 window.addEventListener('pagehide', () => {
-  try { sessionStorage.setItem(navKey + '.results', String($("results").scrollTop)); } catch { }
+  try {
+    sessionStorage.setItem(navKey + '.scroll', String(navScroll));
+    sessionStorage.setItem(navKey + '.results', String($("results").scrollTop));
+  } catch { }
 });
 const el = (type, cls = "", text = "") =>
   Object.assign(document.createElement(type), {
@@ -160,7 +196,10 @@ async function api(path, data) {
     );
   return r.json();
 }
+const appearance = $("appearance");
+const themeHolder = appearance.parentElement;
 function modal(title, ...nodes) {
+  if (appearance.parentElement !== themeHolder) themeHolder.append(appearance);
   $("error").textContent = "";
   $("caption").textContent = title;
   $("body").replaceChildren(...nodes);
@@ -205,6 +244,9 @@ document.addEventListener('keydown', e => {
 function navigate(name, params = {}) {
   clearTimeout(delay);
   catalogHeading = name;
+  textFilter = params.filter?.field === "status" ? undefined : params.filter;
+  textShelf = params.shelf;
+  $("textAuthor").value = "";
   $("scope").querySelector('[value=catalog]').checked = true;
   setScope();
   for (const key of Object.keys(query)) delete query[key];
@@ -237,7 +279,9 @@ function showNav(data) {
   const term = $("authorQuery")?.value ?? storeGet(navKey + ".author") ?? "";
   n.replaceChildren();
   const counts = Object.fromEntries(stats.states);
-  function item(name, image, params = {}, count = "", parent = n) {
+  const blocks = {};
+  for (const key of Object.keys(navLabels)) blocks[key] = document.createDocumentFragment();
+  function item(name, image, params, count, parent) {
     const b = button("", () => navigate(name, params), "nav-item");
     b.append(
       icon(image),
@@ -245,34 +289,16 @@ function showNav(data) {
       el("span", "count", count),
     );
     b.title = name;
-    b.setAttribute("aria-current", String(catalogHeading === name &&
-      query.shelf === params.shelf && JSON.stringify(query.filter) === JSON.stringify(params.filter)));
+    if (catalogHeading === name && query.shelf === params.shelf &&
+        JSON.stringify(query.filter) === JSON.stringify(params.filter)) {
+      b.dataset.catalogCurrent = "";
+      b.setAttribute("aria-current", String(scope() === "catalog"));
+    }
     parent.append(b);
   }
-  item(
-    "全部书籍",
-    "book",
-    {},
-    Object.values(counts).reduce((n, v) => n + v, 0),
-  );
-  item("收藏", "star", { filter: { field: "favorite", value: true } });
-  for (const [k, fa] of Object.entries({
-    want: "bookmark",
-    reading: "book-open-reader",
-    finished: "circle-check",
-    unread: "book-open",
-    paused: "pause",
-    abandoned: "ban",
-  }))
-    item(
-      states[k],
-      fa,
-      { filter: { field: "status", value: k } },
-      counts[k] || "",
-    );
-  n.append(el("h2", "", "正文语言"));
-  item("中文书", "language", {filter:{field:"language",op:"primary",value:"zh"}});
-  item("英文书", "language", {filter:{field:"language",op:"primary",value:"en"}});
+  counts.all = Object.values(counts).reduce((n, v) => n + v, 0);
+  for (const [k, [name, image]] of Object.entries(shortcuts))
+    item(name, image, navParams(k), counts[k] ?? "", blocks[k]);
   const group = el("details", "authors");
   const toggle = el("summary", "nav-item");
   toggle.append(icon("user-pen"), el("span", "label", "按作者"), el("span", "count", authors.length), icon("chevron-down"));
@@ -300,15 +326,17 @@ function showNav(data) {
     if (group.open && !authorList.childElementCount) drawAuthors();
     storeSet(navKey + ".expanded", String(group.open));
   };
-  n.append(group, el("h2", "", "我的书架"));
+  blocks.authors.append(group);
+  blocks.shelves.append(el("h2", "", "我的书架"));
   for (const s of shelves)
     item(s.name, s.rule ? "wand-magic-sparkles" : "layer-group", {
       shelf: s.name,
-    });
-  n.append(button("＋ 新建书架", () => createShelf(), "nav-item"));
-  if (tags.length) n.append(el("h2", "", "标签"));
+    }, "", blocks.shelves);
+  blocks.shelves.append(button("＋ 新建书架", () => createShelf(), "nav-item"));
+  if (tags.length) blocks.tags.append(el("h2", "", "标签"));
   for (const t of tags)
-    item(t.name, "tag", { filter: { field: "tags", value: t.name } }, t.count);
+    item(t.name, "tag", { filter: { field: "tags", value: t.name } }, t.count, blocks.tags);
+  for (const key of navOrder()) n.append(blocks[key]);
   n.scrollTop = navScroll;
   $("sync").textContent = stats.busy
     ? "正在扫描…"
@@ -627,8 +655,10 @@ function searchHint() {
 new ResizeObserver(searchHint).observe($("q"));
 function setScope() {
   const textMode = scope() === "text";
+  $("nav").querySelector("[data-catalog-current]")?.setAttribute("aria-current", String(!textMode));
   $("heading").textContent = textMode ? '全库正文' : catalogHeading;
-  for (const id of ["filter", "view", "select"]) $(id).hidden = textMode;
+  for (const id of ["view", "select"]) $(id).hidden = textMode;
+  $("textFilters").hidden = !textMode;
   $("sort").parentElement.hidden = textMode;
   $("results").classList.toggle("passages", textMode);
   searchHint();
@@ -643,8 +673,49 @@ $("scope").onchange = () => {
   load();
   if (!document.activeElement?.matches('#scope input:focus-visible')) $("q").focus();
 };
-async function searchText(mySeq, background) {
+function textConditions(filter = textFilter, shelf = textShelf) {
+  const author = $("textAuthor").value.trim();
+  if (author) {
+    const match = { field: "authors", op: "contains", value: author };
+    filter = filter ? { op: "and", rules: [match, filter] } : match;
+  }
+  return { filter, shelf };
+}
+function describeRule(rule) {
+  if (rule.rules) {
+    const parts = rule.rules.map(describeRule);
+    if (rule.op === "not") return "排除（" + parts.join(" 且 ") + "）";
+    return parts.length === 1 ? parts[0] : "（" + parts.join(rule.op === "or" ? " 或 " : " 且 ") + "）";
+  }
+  const { field, value, op = "eq" } = rule;
+  const display = field === "status" ? states[value] : field === "health" ? health[value] :
+    field === "favorite" ? (value ? "是" : "否") : field === "progress" ? value * 100 + "%" :
+    ["added", "modified"].includes(field) ? new Date(value * 1000).toLocaleDateString("zh-CN", { timeZone: "UTC" }) : value;
+  return (filterFields[field] || field) + (comparisons[op] || "主语言是") + "「" + display + "」";
+}
+function applyTextFilters(filter, shelf, firstPage) {
+  clearTimeout(delay);
+  textFilter = filter;
+  textShelf = shelf;
+  query.page = 1;
+  load(false, firstPage);
+}
+$("clearText").onclick = () => {
+  $("textAuthor").value = "";
+  applyTextFilters();
+};
+$("moreFilters").onclick = $("textSummary").onclick = () => $("filter").click();
+async function searchText(mySeq, background, firstPage) {
   const q = $("q").value.trim();
+  const conditions = textConditions();
+  const filtered = !!(conditions.filter || conditions.shelf);
+  $("heading").textContent = filtered ? "正文搜索" : "全库正文";
+  $("filter").classList.toggle("active", filtered);
+  $("clearText").hidden = !filtered;
+  const summary = $("textSummary");
+  summary.hidden = !textFilter && !textShelf;
+  summary.textContent = [textShelf && "书架「" + textShelf + "」", textFilter && describeRule(textFilter)].filter(Boolean).join(" 且 ");
+  summary.title = summary.textContent;
   if (query.page === 1) textAfter = [0];
   if (!background) {
     $("pager").hidden = true;
@@ -652,7 +723,14 @@ async function searchText(mySeq, background) {
     $("list").replaceChildren();
     $("empty").hidden = true;
   }
-  const result = await api("fulltext", { q, after: textAfter[query.page - 1] });
+  let result;
+  try {
+    result = firstPage || await api("fulltext", { q, after: textAfter[query.page - 1], ...conditions });
+  } catch (error) {
+    if (mySeq !== seq) return;
+    $("count").textContent = "正文检索失败";
+    throw error;
+  }
   if (mySeq !== seq) return;
   if (result.ready + result.failed < result.total) {
     indexTimer = setTimeout(() => {
@@ -660,13 +738,15 @@ async function searchText(mySeq, background) {
     }, 10000);
   }
   nextHit = result.next;
-  $("count").textContent = "全库 EPUB · 已索引 " + result.ready + "/" + result.total + (result.failed ? " · 未能索引 " + result.failed : "");
+  $("count").textContent = (filtered ? "筛选范围" : "全库 EPUB") + " · 已索引 " + result.ready + "/" + result.total + (result.failed ? " · 未能索引 " + result.failed : "");
   $("pages").textContent = "第 " + query.page + " 页";
   $("pager").hidden = !nextHit && query.page === 1;
   $("prev").disabled = query.page === 1;
   $("next").disabled = !nextHit;
   $("empty").hidden = !!result.items.length;
-  $("empty").textContent = !q ? "输入词语或短语，搜索所有已索引的 EPUB。" : "已索引的正文中没有匹配内容";
+  $("empty").textContent = !result.total ? "当前范围没有可搜索的本地 EPUB 或 KEPUB 文件。" :
+    !q ? "在顶部输入正文关键词。例如，正文搜「贝多芬」，作者填「尼采」。" :
+    !result.ready ? "当前范围还没有已完成索引的正文。" : "已索引的正文中没有匹配内容";
   const passages = document.createDocumentFragment();
   for (const item of result.items) {
     const link = el("a", "passage");
@@ -687,13 +767,12 @@ function restoreScroll() {
   $("results").scrollTop = resultScroll;
   resultScroll = 0;
 }
-async function load(background = false) {
+async function load(background = false, firstPage) {
   clearTimeout(indexTimer);
   const mySeq = ++seq;
   const view = remember();
   if (!showRecent()) $("continue").hidden = true;
-  if (scope() === "text") return searchText(mySeq, background);
-  $("empty").textContent = "没找到书籍";
+  if (scope() === "text") return searchText(mySeq, background, firstPage);
   const [result, ongoing] = await Promise.all([
     api("catalog", { ...query, limit: 100, q: $("q").value, sort: $("sort").value }),
     showRecent() ? api('continue-reading').catch(() => background ? currentPage?.ongoing : null) : null,
@@ -717,6 +796,10 @@ function showPage(page, background) {
   const { result, ongoing, lastPage } = page;
   if (showRecent()) continueReading(ongoing?.items || []);
   books = result.items;
+  if (!books.length && query.filter?.field === "status" && query.filter.value === "reading" && !$("q").value.trim()) {
+    $("empty").replaceChildren(el("p", "", "还没有在读的书。打开一本书开始阅读，它就会出现在这里。"),
+      button("浏览全部书籍", () => navigate("全部书籍")));
+  } else $("empty").textContent = "没找到书籍";
   $("count").textContent = result.total + " 本";
   $("pages").textContent = query.page + " / " + lastPage;
   $("pager").hidden = lastPage <= 1;
@@ -736,8 +819,8 @@ function refresh() {
   return update(true);
 }
 let delay;
-$("q").oncompositionstart = () => clearTimeout(delay);
-$("q").oninput = $("q").oncompositionend = (e) => {
+$("q").oncompositionstart = $("textAuthor").oncompositionstart = () => clearTimeout(delay);
+$("q").oninput = $("q").oncompositionend = $("textAuthor").oninput = $("textAuthor").oncompositionend = (e) => {
   clearTimeout(delay);
   if (shelfComposing(e)) return;
   delay = setTimeout(() => {
@@ -746,6 +829,7 @@ $("q").oninput = $("q").oncompositionend = (e) => {
   }, 240);
 };
 $("sort").onchange = () => {
+  storeSet("catalog.sort", $("sort").value);
   query.page = 1;
   load();
 };
@@ -864,24 +948,48 @@ function linkMissing(b, f) {
 }
 function detail(b) {
   const m = b.meta;
-  const body = modal(
-    m.title,
-    el(
-      "small",
-      "",
-      [m.authors?.join("、"), m.publisher, m.language, m.date]
-        .filter(Boolean)
-        .join(" · "),
-    ),
-  );
-  if (m.status !== "unread") {
-    body.append(row(
-      button("标为未读", () => save([b.id], { status: "unread" })),
-      el("small", "", "保留上次阅读位置、书签和笔记"),
-    ));
+  const cover = bookCover(m, b.files.find(f => f.present && f.cover)?.id);
+  const intro = el("div", "book-intro");
+  const info = el("div", "book-info");
+  const progress = m.status !== "unread" && m.progress ? " · 已读 " + Math.round(m.progress * 100) + "%" : "";
+  info.append(el("span", "book-state", (states[m.status] || "未读") + progress),
+    el("h3", "", m.title), el("p", "", m.authors?.join("、") || "未知作者"));
+  const imprint = [m.publisher, m.date, m.language && languageName(m.language)].filter(Boolean);
+  if (imprint.length) info.append(el("small", "", imprint.join(" · ")));
+  if (m.series) info.append(el("small", "", m.series + (m.series_index ? " · " + m.series_index : "")));
+  const actions = row();
+  actions.classList.add("book-actions");
+  const formats = b.files.filter(readable);
+  const preferred = formats.find(f => f.id === storeGet("catalog.file:" + b.id)) || formats[0];
+  if (preferred) {
+    const open = readLink(b, preferred, "btn btn-primary", (m.progress && m.status !== "unread" ? "继续阅读 " : "阅读 ") + preferred.format);
+    open.prepend(icon("book-open"));
+    actions.append(open);
   }
+  const favorite = button(m.favorite ? "取消收藏" : "收藏", () => save([b.id], { favorite: !m.favorite }));
+  favorite.prepend(el("i", (m.favorite ? "fas" : "far") + " fa-star"));
+  actions.append(favorite);
+  intro.append(cover, info, actions);
+  const body = modal("书籍详情", intro);
+  const chips = el("div", "book-chips");
+  for (const [key, image] of [["shelves", "layer-group"], ["tags", "tag"]]) {
+    for (const name of m[key] || []) {
+      const chip = el("span", "", name);
+      chip.prepend(icon(image));
+      chips.append(chip);
+    }
+  }
+  if (chips.childElementCount) body.append(chips);
+  const files = el("section", "book-files");
+  files.append(el("h3", "", "文件与格式"));
   for (const f of b.files) {
     const r = row();
+    const file = el("div", "book-file");
+    const details = el("details", "file-details");
+    details.append(el("summary", "", "文件信息与检查"), el("small", "", f.path));
+    if (f.sha) details.append(el("code", "", "SHA-256 · " + f.sha));
+    r.append(el("strong", "", f.format), el("small", "", formatBytes(f.size) + " · " +
+      (f.present ? health[f.health] || f.health : "文件缺失")), el("span", "spacer"));
     if (!desktop && f.source === "dav") {
       if (f.linked)
         r.append(
@@ -895,8 +1003,8 @@ function detail(b) {
         r.append(button("匹配网盘文件", () => linkMissing(b, f)));
     }
     if (f.present) {
-      if (readable(f))
-        r.append(readLink(b, f, "btn btn-primary", "阅读 " + f.format));
+      if (readable(f) && f !== preferred)
+        r.append(readLink(b, f, "btn", "阅读 " + f.format));
       r.append(
         Object.assign(el("a", "btn", "下载"), {
           href: "/download/" + f.id,
@@ -921,50 +1029,35 @@ function detail(b) {
             notify("离线设置已保存");
           }),
         );
+      const jobs = row();
       for (const kind of convertible(f) ? ["convert", "check"] : ["check"])
-        r.append(
+        jobs.append(
           button(kind === "convert" ? "转 EPUB" : "深度检查", async () => {
             await api("jobs", { action: "create", kind, file: f.id });
             closeDialog();
             notify("已加入桌面任务队列");
           }),
         );
+      details.append(el("small", "", "由桌面端联网后执行，保留原文件。可在「书库管理 → 桌面任务」查看进度。"), jobs);
     }
-    body.append(
-      el(
-        "small",
-        "",
-        f.path +
-          " · " +
-          Math.ceil(f.size / 1024) +
-          " KiB · " +
-          (f.present ? health[f.health] || f.health : "文件缺失"),
-      ),
-      r,
-    );
-    if (f.sha) {
-      const d = el("details");
-      d.append(el("summary", "", "SHA-256"), el("small", "", f.sha));
-      body.append(d);
-    }
+    file.append(r, details);
+    files.append(file);
   }
-  body.append(
-    row(
-      button("编辑", () => editor([b.id], m)),
-      button("搜索元数据", () => lookup(b)),
-      button(m.favorite ? "取消收藏" : "收藏", () =>
-        save([b.id], { favorite: !m.favorite }),
-      ),
-    ),
-    el(
-      "small",
-      "",
-      [states[m.status], m.series, m.tags?.join(" · "), m.shelves?.join(" · ")]
-        .filter(Boolean)
-        .join("  /  "),
-    ),
-    el("p", "", m.description || ""),
-  );
+  body.append(files);
+  const tools = row(button("编辑书目", () => editor([b.id], m)), button("搜索元数据", () => lookup(b)));
+  if (m.status && m.status !== "unread") {
+    const unread = button("标为未读", () => save([b.id], { status: "unread" }), "btn btn-quiet");
+    unread.title = "保留上次阅读位置、书签和笔记";
+    tools.append(unread);
+  }
+  body.append(tools);
+  if (m.description) {
+    const description = el("section", "book-description");
+    description.append(el("h3", "", "简介"), el("p", "", m.description));
+    body.append(description);
+  }
+  const img = cover.querySelector("img[data-thumb]");
+  if (img) sizeCover(img);
 }
 function editor(ids, meta) {
   const body = modal(
@@ -1147,8 +1240,8 @@ function createShelf(rule = null) {
       "small",
       "",
       rule
-        ? "符合本次筛选的书会自动加入。"
-        : "在编辑书目中填写书架名即可加入，同一本书可放到多个书架。",
+        ? "符合本次书目筛选条件的书会自动加入，不再符合时会自动移出。"
+        : "创建后，在「编辑书目」或「批量编辑」中填写书架名即可加入。想自动归类？在书目搜索的「高级筛选」中另存为智能书架。",
     ),
     button(
       "创建",
@@ -1163,48 +1256,34 @@ function createShelf(rule = null) {
   );
   name.focus();
 }
+const filterFields = {
+  ...fields, format: "格式", size: "字节数", health: "健康状态", added: "加入时间",
+  modified: "修改时间", progress: "进度 %", path: "文件路径", favorite: "收藏",
+};
+const comparisons = { contains: "包含", eq: "等于", gt: "大于", lt: "小于", ge: "至少", le: "至多" };
 function rules(initial) {
-  const node = el("div", "rule"),
+  const node = el("div", "filter-group"),
     op = select(
       { and: "全部符合", or: "任一符合", not: "排除以下条件" },
       initial?.rules ? initial.op : "and",
     ),
-    children = el("div", "rule");
+    children = el("div", "filter-rows");
+  op.setAttribute("aria-label", "条件组合方式");
   function add(v) {
     let r;
     if (v.rules) {
       r = rules(v);
     } else {
-      const k = select(
-        {
-          ...fields,
-          format: "格式",
-          size: "字节数",
-          health: "健康状态",
-          added: "加入时间",
-          modified: "修改时间",
-          progress: "进度 %",
-          path: "文件路径",
-          favorite: "收藏",
-        },
-        v.field || "authors",
-      );
-      const cmp = select(
-        {
-          contains: "包含",
-          eq: "等于",
-          gt: "大于",
-          lt: "小于",
-          ge: "至少",
-          le: "至多",
-        },
-        v.op || (v.field ? "eq" : "contains"),
-      );
+      const k = select(filterFields, v.field || (scope() === "text" ? "title" : "authors"));
+      const cmp = select(comparisons, v.op || (v.field ? "eq" : "contains"));
+      k.setAttribute("aria-label", "字段");
+      cmp.setAttribute("aria-label", "匹配方式");
       let val = input();
-      const change = () => {
+      const change = (original) => {
+        if (!original) cmp.value = "contains";
         if (k.value === "language" && !cmp.querySelector('[value="primary"]')) {
           cmp.add(new Option("主语言是", "primary"));
-          if (v.op === "primary") cmp.value = "primary";
+          if (original && v.op === "primary") cmp.value = "primary";
         } else if (k.value !== "language") {
           cmp.querySelector('[value="primary"]')?.remove();
         }
@@ -1213,9 +1292,12 @@ function rules(initial) {
           health,
           favorite: { 1: "是", 0: "否" },
         }[k.value];
+        const value = original ? v.value : undefined;
         const next = options
-          ? select(options, v.value === true ? "1" : v.value)
-          : input(v.value ?? "", "条件值");
+          ? select(options, typeof value === "boolean" ? Number(value) : value)
+          : input(value ?? "", "条件值");
+        next.setAttribute("aria-label", "条件值");
+        cmp.disabled = !!options;
         if (options) cmp.value = "eq";
         if (
           ["added", "modified", "size", "progress", "rating"].includes(
@@ -1224,22 +1306,23 @@ function rules(initial) {
           cmp.value === "contains"
         )
           cmp.value = "ge";
-        if (k.value === "progress" && typeof v.value === "number")
-          next.value = String(100 * v.value);
+        if (k.value === "progress" && typeof value === "number")
+          next.value = String(100 * value);
         if (["size", "rating", "progress"].includes(k.value))
           next.type = "number";
         if (["added", "modified"].includes(k.value)) {
           next.type = "date";
-          if (typeof v.value === "number") next.valueAsNumber = v.value * 1000;
+          if (typeof value === "number") next.valueAsNumber = value * 1000;
         }
         val.replaceWith(next);
         val = next;
       };
       r = row(k, cmp, val);
-      k.onchange = change;
-      change();
+      k.onchange = () => change(false);
+      change(true);
       r.read = () => {
-        let value = val.value;
+        let value = val.value.trim();
+        if (!value) return null;
         if (["size", "rating", "progress", "favorite"].includes(k.value))
           value = Number(value);
         if (k.value === "progress") value /= 100;
@@ -1247,7 +1330,9 @@ function rules(initial) {
         return { field: k.value, op: cmp.value, value };
       };
     }
-    r.append(button("×", () => r.remove(), "icon-btn"));
+    const remove = button("×", () => r.remove(), "icon-btn");
+    remove.setAttribute("aria-label", v.rules ? "移除分组" : "移除条件");
+    (v.rules ? r.firstElementChild : r).append(remove);
     children.append(r);
   }
   node.append(
@@ -1260,7 +1345,8 @@ function rules(initial) {
   );
   (initial?.rules || [initial || {}]).forEach(add);
   node.read = () => {
-    const parts = [...children.children].map((c) => c.read());
+    const parts = [...children.children].map((c) => c.read()).filter(Boolean);
+    if (!parts.length) return null;
     return {
       op: op.value,
       rules:
@@ -1272,7 +1358,41 @@ function rules(initial) {
   return node;
 }
 $("filter").onclick = () => {
-  const r = rules(query.filter);
+  const text = scope() === "text";
+  const r = rules(text ? textFilter : query.filter);
+  if (text) {
+    const shelf = select({ "": "所有书架" });
+    for (const s of currentNav?.[1] || []) shelf.add(new Option(s.name, s.name));
+    if (textShelf) shelf.value = textShelf;
+    modal("正文筛选",
+      el("small", "", "在已索引的 EPUB 和 KEPUB 中查找正文。以下条件与搜索栏里的作者同时生效，空白条件会忽略。"),
+      label("限定书架", shelf), r,
+      row(button("应用筛选", async (e) => {
+        const filter = r.read();
+        const name = shelf.value || null;
+        const apply = e.currentTarget;
+        apply.textContent = "正在检索…";
+        apply.disabled = shelf.disabled = r.inert = true;
+        $("error").textContent = "";
+        try {
+          // Validate the conditions and fetch the first page in one round trip.
+          const page = await api("fulltext", { q: $("q").value.trim(), ...textConditions(filter, name) });
+          if (!r.isConnected || !$("dialog").open) return;
+          closeDialog();
+          applyTextFilters(filter, name, page);
+        } catch (err) {
+          if (r.isConnected && $("dialog").open) problem(err);
+        } finally {
+          apply.disabled = shelf.disabled = r.inert = false;
+          apply.textContent = "应用筛选";
+        }
+      }, "btn btn-primary"), button("清除筛选", () => {
+        closeDialog();
+        $("clearText").click();
+      })),
+    );
+    return;
+  }
   modal(
     "高级筛选",
     r,
@@ -1281,13 +1401,18 @@ $("filter").onclick = () => {
         "应用",
         async () => {
           const filter = r.read();
+          if (!filter) return problem(Error("请填写筛选条件"));
           await api("filters", { filter, limit: 1 });
           closeDialog();
           navigate("筛选结果", { filter });
         },
         "btn btn-primary",
       ),
-      button("另存为智能书架", () => createShelf(r.read())),
+      button("另存为智能书架", () => {
+        const filter = r.read();
+        if (filter) createShelf(filter);
+        else problem(Error("请填写筛选条件"));
+      }),
       button("清除", () => {
         closeDialog();
         navigate("全部书籍");
@@ -1295,82 +1420,143 @@ $("filter").onclick = () => {
     ),
   );
 };
+function manageAction(image, title, hint, fn) {
+  const item = button("", fn, "manage-action");
+  const text = el("span");
+  text.append(el("strong", "", title), el("small", "", hint));
+  item.append(icon(image), text, icon("chevron-right"));
+  return item;
+}
+async function showJobs() {
+  const list = el("div", "manage-list", "正在加载…");
+  modal("桌面任务",
+    el("p", "dialog-hint", "在书籍详情中展开「文件信息与检查」即可提交任务。桌面端联网后自动处理，离线时任务会排队。"),
+    el("small", "", "深度检查用于查找文件损坏等问题。转 EPUB 支持 PDF、DOCX 和 HTML，转换后保留原件，排版可能变化。"),
+    row(button("返回书库管理", manage), button("刷新", showJobs)), list);
+  const jobs = await api("jobs");
+  const labels = { waiting: "排队中", running: "进行中", done: "已完成", failed: "失败" };
+  list.textContent = jobs.length ? "" : "暂无任务";
+  for (const t of jobs) {
+    const entry = el("div", "job-entry", t.path);
+    const result = t.result === "needs_ocr" ? "需要文字识别（OCR）" : health[t.result];
+    entry.append(el("small", "", [t.kind === "check" ? "深度检查" : "转 EPUB", labels[t.state], result].filter(Boolean).join(" · ")));
+    list.append(entry);
+  }
+}
 async function manage() {
-  const body = modal("书库管理");
+  const list = el("div", "manage-list");
+  const status = el("small", "", "正在读取书库状态…");
+  modal("书库管理", status, list);
+  list.append(
+    manageAction("layer-group", "新建书架", "按主题整理书籍。同一本书可以放进多个书架，不会复制文件。", () => createShelf()),
+    manageAction("desktop", "桌面任务", "查看深度检查、转 EPUB 的进度和结果。任务由联网的桌面端执行。", showJobs),
+  );
+  if (!desktop) list.append(
+    manageAction("folder-open", "重新扫描目录", "更新书目列表，识别手动放入、移走或改名的文件。", async () => {
+      await api("scan", {});
+      closeDialog();
+      notify("已开始扫描");
+      setTimeout(update, 500);
+    }),
+    manageAction("file-circle-check", "文件检查与查重", "查看异常和重复文件，暂停或继续后台校验。不会自动删书。", checks),
+    manageAction("file-circle-question", "查看缺失", "查找原文件已不在原位置的书目，可手动匹配移动后的网盘文件。", () => {
+      closeDialog();
+      navigate("缺失文件", { missing: true });
+    }),
+  );
   const stats = await api("stats");
-  body.append(el("small", "", stats.message || ""));
-  if (!desktop)
-    body.append(
-      row(
-        button("重新扫描目录", async () => {
-          await api("scan", {});
-          closeDialog();
-          notify("已开始扫描");
-          setTimeout(update, 500);
-        }),
-        button("文件检查与查重", checks),
-        button("查看缺失", () => {
-          closeDialog();
-          navigate("缺失文件", { missing: true });
-        }),
-      ),
-    );
-  body.append(
-    row(
-      button("桌面任务", async () => {
-        const j = modal(
-          "桌面任务",
-          el("small", "", "桌面端上线后自动领取，原件始终保留。"),
-        );
-        for (const t of await api("jobs")) {
-          j.append(
-            el("div", "", t.path),
-            el(
-              "small",
-              "",
-              (t.kind === "check" ? "深度检查" : "转 EPUB") +
-                " · " +
-                {
-                  waiting: "排队中",
-                  running: "进行中",
-                  done: "已完成",
-                  failed: "失败",
-                }[t.state] +
-                (t.result === "needs_ocr" ? " · 需要 OCR" : ""),
-            ),
-          );
-        }
-      }),
-      button("新建书架", () => createShelf()),
-    ),
-  );
+  status.textContent = stats.busy ? "正在扫描…" : stats.message || "";
   for (const x of stats.conflicts)
-    body.append(
-      row(
-        "同步冲突 · " + (fields[x.field] || x.field),
-        button("本机 " + x.mine, () => resolve(x, true)),
-        button("服务器 " + x.theirs, () => resolve(x, false)),
-      ),
-    );
-  const lang = select(
-    { zh: "简体中文", en: "English", es: "Español" },
-    localStorage.getItem("reader.lang") || "zh",
-  );
+    list.append(row(
+      "同步冲突 · " + (fields[x.field] || x.field),
+      button("本机 " + x.mine, () => resolve(x, true)),
+      button("服务器 " + x.theirs, () => resolve(x, false)),
+    ));
+}
+function orderEditor() {
+  const list = el("div", "order-list");
+  let dragging;
+  function saveOrder(keys) {
+    storeSet("catalog.order", keys.join(","));
+    if (currentNav) showNav(currentNav);
+    draw(keys);
+  }
+  function draw(keys) {
+    list.replaceChildren();
+    function move(key, index, delta) {
+      const from = keys.indexOf(key);
+      if (from < 0 || from === index) return;
+      keys.splice(from, 1);
+      keys.splice(index, 0, key);
+      saveOrder(keys);
+      const buttons = list.children[index].querySelectorAll("button");
+      const target = buttons[delta === 1 ? 1 : 0];
+      (target.disabled ? list.children[index].querySelector("button:enabled") : target).focus();
+    }
+    keys.forEach((key, index) => {
+      const entry = el("div", "order-entry");
+      const name = navLabels[key];
+      entry.draggable = true;
+      entry.append(icon("grip-vertical"), el("span", "", name));
+      for (const delta of [-1, 1]) {
+        const arrow = button("", () => move(key, index + delta, delta), "icon-btn");
+        arrow.disabled = !keys[index + delta];
+        arrow.title = (delta < 0 ? "上移" : "下移") + name;
+        arrow.setAttribute("aria-label", arrow.title);
+        arrow.append(icon(delta < 0 ? "arrow-up" : "arrow-down"));
+        entry.append(arrow);
+      }
+      entry.ondragstart = e => {
+        dragging = key;
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", name);
+      };
+      entry.ondragover = e => {
+        if (!dragging) return;
+        e.preventDefault();
+        entry.classList.toggle("drop-above", keys.indexOf(dragging) > index);
+        entry.classList.toggle("drop-below", keys.indexOf(dragging) < index);
+      };
+      entry.ondragleave = () => entry.classList.remove("drop-above", "drop-below");
+      entry.ondragend = () => { dragging = null; };
+      entry.ondrop = e => {
+        e.preventDefault();
+        if (dragging) move(dragging, index);
+        dragging = null;
+      };
+      list.append(entry);
+    });
+  }
+  draw(navOrder());
+  const head = row(el("strong", "", "侧栏顺序"), el("span", "spacer"),
+    button("恢复默认顺序", () => saveOrder(Object.keys(navLabels)), "btn btn-quiet"));
+  const editor = el("section", "order-settings");
+  editor.append(head, el("small", "", "拖动或用箭头调整，立即保存到本机。作者、书架和标签按组移动。"), list);
+  return editor;
+}
+$("settings").onclick = () => {
+  const lang = select({ zh: "简体中文", en: "English", es: "Español" }, storeGet("reader.lang") || "zh");
   lang.onchange = () => {
     storeSet("reader.lang", lang.value);
     language();
   };
-  body.append(label("阅读器语言", lang));
-  if (root.dataset.login === "1")
-    body.append(button("退出登录", () => $("logout").submit()));
-}
+  const start = select(Object.fromEntries(Object.keys(shortcuts).map(k => [k, navLabels[k]])), startPage());
+  start.onchange = () => storeSet("catalog.start", start.value);
+  const options = row(label("启动时打开", start), label("阅读器语言", lang));
+  options.classList.add("preferences");
+  const body = modal("设置", el("strong", "", "外观"), appearance, options, orderEditor());
+  if (root.dataset.login === "1") body.append(button("退出登录", () => $("logout").submit()));
+};
 async function resolve(x, mine) {
   await api("sync", { resolve: x.book, field: x.field, mine });
   closeDialog();
   await update();
 }
 async function checks() {
+  const loading = el("small", "", "正在读取检查结果…");
+  modal("文件检查与查重", loading);
   const r = await api("maintenance");
+  if (!loading.isConnected || !$("dialog").open) return;
   const box = modal(
     "文件检查与查重",
     el(
@@ -1432,7 +1618,7 @@ function restoreReturnView() {
         performance.getEntriesByType('navigation')[0]?.type !== 'back_forward') return false;
     const saved = JSON.parse(data);
     if (saved.entry !== catalogEntry.key || !Number.isFinite(saved.time) || Date.now() - saved.time > 6 * 3600000 ||
-        saved.page.view !== storeGet(navKey)) return false;
+        saved.page.view !== sessionStorage.getItem(navKey)) return false;
     showNav(saved.nav);
     showPage(saved.page, false);
     return true;

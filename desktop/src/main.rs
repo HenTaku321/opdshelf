@@ -31,23 +31,30 @@ const KEYS: &[&str] = &[
     "reader.lang",
     "catalog.grid",
     "catalog.collapsed",
-    "catalog.navigation.v2",
-    "catalog.navigation.v2.scroll",
+    "catalog.start",
+    "catalog.order",
+    "catalog.sort",
     "catalog.navigation.v2.author",
     "catalog.navigation.v2.expanded",
 ];
 type Settings = BTreeMap<String, String>;
 struct Preferences(PathBuf);
 
-fn valid_settings(values: &Settings) -> bool {
+fn valid_setting(key: &str, value: &str) -> bool {
+    KEYS.contains(&key) && value.len() <= 32768
+}
+
+fn restore_settings(bytes: &[u8]) -> Settings {
+    // Retired keys (e.g. the previous launch's search) must not discard
+    // unrelated preferences such as the reader theme.
+    let mut values = serde_json::from_slice::<Settings>(bytes).unwrap_or_default();
+    values.retain(|key, value| valid_setting(key, value));
     values
-        .iter()
-        .all(|(key, value)| KEYS.contains(&key.as_str()) && value.len() <= 32768)
 }
 
 #[tauri::command]
 fn save_preferences(file: tauri::State<'_, Preferences>, values: Settings) -> Result<(), String> {
-    if !valid_settings(&values) {
+    if !values.iter().all(|(key, value)| valid_setting(key, value)) {
         return Err("invalid display settings".into());
     }
     let bytes = serde_json::to_vec(&values).map_err(|e| e.to_string())?;
@@ -105,9 +112,7 @@ fn main() {
             )?;
             let file = data.join("preferences.json");
             let values = fs::read(&file)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
-                .filter(valid_settings)
+                .map(|bytes| restore_settings(&bytes))
                 .unwrap_or_default();
             app.manage(Preferences(file));
             let dark = match values.get("opdshelf:appearance").map(String::as_str) {
@@ -142,6 +147,8 @@ fn main() {
                     })
                     .data_directory(data.join("share/local.opdshelf.library"))
                     .decorations(false)
+                    // Let the WebView handle HTML drag events for sidebar ordering.
+                    .disable_drag_drop_handler()
                     .initialization_script(init)
                     .on_navigation(move |url| allow_navigation(url, port))
                     .title("OPDShelf")
@@ -174,10 +181,21 @@ mod tests {
 
     #[test]
     fn only_bounded_display_settings_can_be_saved() {
-        let valid = |key: &str, value: &str| valid_settings(&Settings::from([(key.into(), value.into())]));
+        let valid = valid_setting;
         assert!(valid("opdshelf:appearance", "dark"));
+        assert!(valid("catalog.start", "reading"));
+        assert!(valid("catalog.order", "reading,all,want"));
+        assert!(!valid("catalog.navigation.v2", "search"));
         assert!(!valid("opdshelf:position:book", "data"));
         assert!(!valid("opdshelf:bars", &"x".repeat(32769)));
+    }
+
+    #[test]
+    fn retired_navigation_keys_do_not_reset_reader_preferences() {
+        let values = restore_settings(
+            br#"{"opdshelf:appearance":"dark","catalog.navigation.v2":"old","catalog.navigation.v2.scroll":"17"}"#,
+        );
+        assert_eq!(values, Settings::from([("opdshelf:appearance".into(), "dark".into())]));
     }
 
     #[test]

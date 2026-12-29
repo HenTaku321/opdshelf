@@ -29,14 +29,12 @@
         </div>
         <nav class="nav" id="nav" aria-label="书库"></nav>
         <div class="foot">
-          <div class="switcher" role="group" aria-label="外观">
-            <button data-appearance="system"><i class="fas fa-circle-half-stroke"></i>自动</button>
-            <button data-appearance="light"><i class="fas fa-sun"></i>浅色</button>
-            <button data-appearance="dark"><i class="fas fa-moon"></i>深色</button>
-          </div>
-          <small id="sync"></small
-          ><button class="nav-item" id="manage">
+          <small id="sync"></small>
+          <button class="nav-item" id="manage" aria-haspopup="dialog">
             <i class="fas fa-sliders"></i>书库管理
+          </button>
+          <button class="nav-item" id="settings" aria-haspopup="dialog">
+            <i class="fas fa-gear"></i>设置
           </button>
         </div>
       </aside>
@@ -100,7 +98,7 @@
           </section>
           <div class="library-actions">
             <div class="line bar">
-              <h1 id="heading">全部书籍</h1>
+              <h1 id="heading">在读</h1>
               <small id="count"></small><span class="spacer"></span>
               <button class="btn" id="select">选择</button>
               <label class="sort-select">
@@ -112,6 +110,14 @@
                 </select><i class="fas fa-chevron-down" aria-hidden="true"></i>
               </label>
             </div>
+            <div id="textFilters" hidden>
+              <label><i class="fas fa-user-pen"></i>作者
+                <input type="search" id="textAuthor" maxlength="128" placeholder="包含姓名，如尼采" />
+              </label>
+              <button id="moreFilters" class="btn">更多筛选</button>
+              <button id="clearText" hidden>清除筛选</button>
+              <button id="textSummary" hidden></button>
+            </div>
             <div id="bulk" class="line" hidden>
               <button class="btn" id="checkPage">全选本页</button>
               <button class="btn" id="batch">批量编辑</button>
@@ -120,7 +126,7 @@
             </div>
           </div>
           <div class="list" id="list"></div>
-          <p id="empty" hidden>没找到书籍</p>
+          <div id="empty" hidden>没找到书籍</div>
         </section>
         <footer class="line" id="pager" hidden>
           <button id="prev" class="icon-btn" aria-label="上一页">
@@ -132,7 +138,14 @@
         </footer>
       </main>
     </div>
-    <dialog id="dialog">
+    <div hidden>
+      <div class="switcher" id="appearance" role="group" aria-label="外观">
+        <button data-appearance="system"><i class="fas fa-circle-half-stroke"></i>跟随系统</button>
+        <button data-appearance="light"><i class="fas fa-sun"></i>浅色</button>
+        <button data-appearance="dark"><i class="fas fa-moon"></i>深色</button>
+      </div>
+    </div>
+    <dialog id="dialog" aria-labelledby="caption">
       <div class="line">
         <h2 id="caption"></h2>
         <button class="icon-btn" id="close" aria-label="关闭">

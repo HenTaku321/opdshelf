@@ -112,3 +112,73 @@ the file is damaged or is not in this format	文件损坏或格式不符
 {device} set a point here	{device} 在这里设定了阅读位置
 {n} matches	找到 {n} 处
 ⌘+Enter to save	按 ⌘+Enter 保存
+No highlights yet	还没有划线或笔记
+Select text while reading, on the web, in the app or in KOReader, to highlight it or add a note. They show up here on every device.	在网页版、客户端或 KOReader 阅读时，选中文字就能划线或写笔记。同步后，你可以在任一设备上查看。
+Search highlights and notes	搜索划线和笔记
+Highlights	划线
+Notes	笔记
+With a note	附有笔记
+1 highlight	1 处划线
+{n} highlights	{n} 处划线
+1 note	1 条笔记
+{n} notes	{n} 条笔记
+{m} with a note	其中 {m} 处附有笔记
+All	全部
+All books	全部书籍
+1 book	1 本书
+{n} books	{n} 本书
+All highlights	全部划线
+By book	按书籍分组
+Cannot load the highlights.	无法加载划线和笔记。
+Daily review	每日回顾
+A few highlights to read again, different every day	每天重温几段不同的划线。
+Highlights of this book	本书的划线和笔记
+Shelves	书架
+Show more	显示更多
+Unknown book	未知书籍
+(no text)	（无文字）
+Add a note	添加笔记
+Colour	颜色
+Copy as text	复制为纯文本
+Export	导出
+Go to the highlight	跳转到划线处
+Go to the note	跳转到笔记处
+In book order	按书中顺序
+JSON file	JSON 文件
+Markdown file	Markdown 文件
+Newest first	最新在前
+No chapter	未分章节
+Nothing matches.	没有匹配的内容。
+On	原文
+Order	排序
+p. {n}	第 {n} 页
+Yellow	黄色
+Orange	橙色
+Red	红色
+Purple	紫色
+Blue	蓝色
+Cyan	青色
+Green	绿色
+Olive	橄榄绿
+Gray	灰色
+Blocks	内容块
+Text	正文
+Heading 1	一级标题
+Heading 2	二级标题
+Heading 3	三级标题
+Bulleted list	无序列表
+Numbered list	有序列表
+To-do list	待办清单
+Quote	引用
+Code	代码
+Divider	分隔线
+Format	格式
+Bold	加粗
+Italics	斜体
+Strikethrough	删除线
+Link	链接
+just now	刚刚
+Your session has expired. Sign in again to keep your changes in sync.	登录已过期，请重新登录以继续同步。
+Cannot open this comic: {reason}	无法打开漫画：{reason}
+Reading direction	阅读方向
+no images found	未找到图片
